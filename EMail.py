@@ -58,7 +58,45 @@ def write_icon_file(path):
     del app
 
 
+def self_test():
+    """Used by the build: loads every part of the program and opens the window off-screen, then
+    exits with 0 if all went well. Catches pieces missing from the packaged .exe."""
+    import os
+    import tempfile
+    os.environ["EMAIL_DATA_DIR"] = tempfile.mkdtemp(prefix="EMail-selftest-")
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    import accessible_output2  # noqa: F401
+    import google_auth_oauthlib.flow  # noqa: F401
+    import icalendar  # noqa: F401
+    import msal  # noqa: F401
+    import recurring_ical_events  # noqa: F401
+    import vobject  # noqa: F401
+    from emailapp import pstimport, speech
+    if sys.platform == "win32" and not pstimport.available():
+        raise SystemExit(3)
+    speech.speak("")
+    from PyQt6.QtCore import QTimer
+    from PyQt6.QtWidgets import QApplication
+    from emailapp.ui.mainwindow import MainWindow
+    MainWindow._startup = lambda self: None
+    app = QApplication(sys.argv)
+    window = MainWindow()
+    window.show()
+    window.go(1)
+    window.go(2)
+    window.go(0)
+    QTimer.singleShot(500, app.quit)
+    app.exec()
+    window.engine.shutdown()
+    with open(os.path.join(os.environ["EMAIL_DATA_DIR"], "selftest.ok"), "w") as f:
+        f.write("ok")
+    print("self-test passed")
+
+
 def main():
+    if "--self-test" in sys.argv:
+        self_test()
+        return
     if "--make-icon" in sys.argv:  # used by the build
         i = sys.argv.index("--make-icon")
         write_icon_file(sys.argv[i + 1] if len(sys.argv) > i + 1 else "EMail.ico")

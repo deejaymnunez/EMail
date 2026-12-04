@@ -77,6 +77,13 @@ jobs:
             --hidden-import win32com.client --hidden-import PyQt6.QtPrintSupport EMail.py
           Get-Item dist\EMail.exe
 
+      - name: Check the packaged program starts
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\EMail.exe -ArgumentList "--self-test" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "EMail.exe --self-test failed with exit code $($p.ExitCode)" }
+          Write-Host "The packaged program started and closed cleanly."
+
       - name: Upload the program
         uses: actions/upload-artifact@v4
         with:

@@ -1,0 +1,96 @@
+"""EMail: a mail, calendar and people app for Windows, laid out like Windows Mail and built for
+screen readers. Start it with:  python EMail.py"""
+
+import logging
+import logging.handlers
+import sys
+
+from emailapp.paths import log_path
+from emailapp.version import APP_NAME, FULL_VERSION
+
+
+def write_icon_file(path):
+    """Draws EMail's icon (a white envelope on blue) and saves it as a Windows .ico file."""
+    from PyQt6.QtCore import QPointF, QRectF, Qt
+    from PyQt6.QtGui import QColor, QGuiApplication, QImage, QPainter, QPen, QPolygonF
+
+    app = QGuiApplication.instance() or QGuiApplication(["icon"])
+    images = []
+    for size in (16, 24, 32, 48, 64, 128, 256):
+        img = QImage(size, size, QImage.Format.Format_ARGB32)
+        img.fill(Qt.GlobalColor.transparent)
+        p = QPainter(img)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setBrush(QColor("#0F6CBD"))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawRoundedRect(QRectF(0, 0, size, size), size * 0.18, size * 0.18)
+        m = size * 0.18
+        env = QRectF(m, size * 0.28, size - 2 * m, size * 0.46)
+        p.setBrush(QColor("white"))
+        p.drawRect(env)
+        pen = QPen(QColor("#0F6CBD"))
+        pen.setWidthF(max(1.0, size / 20))
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPolyline(QPolygonF([QPointF(env.left(), env.top()), QPointF(env.center().x(), env.center().y() + size * 0.04),
+                                  QPointF(env.right(), env.top())]))
+        p.end()
+        images.append(img)
+    # Write a multi-size .ico (PNG-compressed entries, supported since Windows Vista).
+    import struct
+    from PyQt6.QtCore import QBuffer, QByteArray, QIODevice
+    blobs = []
+    for img in images:
+        data = QByteArray()
+        buf = QBuffer(data)
+        buf.open(QIODevice.OpenModeFlag.WriteOnly)
+        img.save(buf, "PNG")
+        blobs.append(bytes(data))
+    header = struct.pack("<HHH", 0, 1, len(images))
+    offset = 6 + 16 * len(images)
+    entries = b""
+    for img, blob in zip(images, blobs):
+        w = img.width() if img.width() < 256 else 0
+        entries += struct.pack("<BBBBHHII", w, w, 0, 0, 1, 32, len(blob), offset)
+        offset += len(blob)
+    with open(path, "wb") as f:
+        f.write(header + entries + b"".join(blobs))
+    del app
+
+
+def main():
+    if "--make-icon" in sys.argv:  # used by the build
+        i = sys.argv.index("--make-icon")
+        write_icon_file(sys.argv[i + 1] if len(sys.argv) > i + 1 else "EMail.ico")
+        return
+    handler = logging.handlers.RotatingFileHandler(log_path(), maxBytes=1_000_000, backupCount=2, encoding="utf-8")
+    logging.basicConfig(level=logging.INFO, handlers=[handler],
+                        format="%(asctime)s %(levelname)s %(threadName)s %(message)s")
+    logging.getLogger("EMail").info("%s %s starting", APP_NAME, FULL_VERSION)
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("EMail.Mail")
+        except Exception:
+            pass
+    from PyQt6.QtWidgets import QApplication
+    from emailapp.ui.mainwindow import MainWindow
+
+    app = QApplication(sys.argv)
+    app.setApplicationName(APP_NAME)
+    app.setApplicationDisplayName(APP_NAME)
+    app.setOrganizationName(APP_NAME)
+    window = MainWindow()
+    window.show()
+    mailto = next((a for a in sys.argv[1:] if a.lower().startswith("mailto:")), None)
+    if mailto:  # opened from an email link
+        from urllib.parse import parse_qs, unquote, urlparse
+        parts = urlparse(mailto)
+        query = {k.lower(): v[0] for k, v in parse_qs(parts.query).items()}
+        window.compose(to=unquote(parts.path), cc=query.get("cc", ""), subject=query.get("subject", ""),
+                       body=query.get("body", ""))
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()

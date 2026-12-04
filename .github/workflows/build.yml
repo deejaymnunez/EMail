@@ -1,0 +1,118 @@
+name: Build EMail
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest
+
+      - name: Check the toolkit still supports Windows 10
+        shell: pwsh
+        run: |
+          $qt = python -c "from PyQt6.QtCore import QT_VERSION_STR; print(QT_VERSION_STR)"
+          $parts = $qt.Trim().Split('.')
+          if ([int]$parts[0] -gt 6 -or ([int]$parts[0] -eq 6 -and [int]$parts[1] -ge 13)) {
+            Write-Error "Qt $qt does not run on Windows 10."
+            exit 1
+          }
+
+      - name: Run the tests that need no servers
+        run: python -m pytest tests -q -k "mime or codec"
+
+      - name: Read the version
+        id: version
+        shell: pwsh
+        run: |
+          $v = python -c "from emailapp.version import APP_VERSION as v, BUILD_NUMBER as b, FILE_VERSION as f; print(f'{v}|{b}|{f}')"
+          $parts = $v.Trim().Split('|')
+          "app=$($parts[0])" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "build=$($parts[1])" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "file=$($parts[2]).0" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "EMail $($parts[0]) build $($parts[1])"
+
+      - name: Add the sign-in registrations
+        shell: pwsh
+        env:
+          GOOGLE_ID: ${{ secrets.EMAIL_GOOGLE_CLIENT_ID }}
+          GOOGLE_SECRET: ${{ secrets.EMAIL_GOOGLE_CLIENT_SECRET }}
+          MS_ID: ${{ secrets.EMAIL_MICROSOFT_CLIENT_ID }}
+        run: |
+          # These are filled in from the repository's secrets (Settings > Secrets and variables > Actions).
+          # Without them the program still builds; Gmail and Outlook sign-in then say they aren't set up yet.
+          $ids = @{ google_client_id = "$env:GOOGLE_ID"; google_client_secret = "$env:GOOGLE_SECRET"; microsoft_client_id = "$env:MS_ID" }
+          $ids | ConvertTo-Json | Out-File -Encoding utf8 client_ids.json
+          if (-not $env:GOOGLE_ID) { Write-Host "::warning title=Google sign-in::EMAIL_GOOGLE_CLIENT_ID is not set" }
+          if (-not $env:MS_ID) { Write-Host "::warning title=Microsoft sign-in::EMAIL_MICROSOFT_CLIENT_ID is not set" }
+
+      - name: Make the program icon
+        run: python EMail.py --make-icon EMail.ico
+        env:
+          QT_QPA_PLATFORM: offscreen
+
+      - name: Build with PyInstaller
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --name EMail --icon EMail.ico `
+            --add-data "client_ids.json;." --add-data "EMail.ico;." `
+            --collect-all accessible_output2 --collect-submodules google --hidden-import pypff `
+            --hidden-import win32com.client --hidden-import PyQt6.QtPrintSupport EMail.py
+          Get-Item dist\EMail.exe
+
+      - name: Upload the program
+        uses: actions/upload-artifact@v4
+        with:
+          name: EMail-App
+          path: dist/EMail.exe
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { throw "Inno Setup was not installed" }
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DMyAppVersion=${{ steps.version.outputs.app }}" `
+            "/DMyFileVersion=${{ steps.version.outputs.file }}" `
+            "/DMyBuildLabel=${{ steps.version.outputs.app }} build ${{ steps.version.outputs.build }}" EMail.iss
+          Get-ChildItem installer
+
+      - name: Upload the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: EMail-Installer
+          path: installer/EMailSetup.exe
+
+      - name: Publish on the Releases page
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v${{ steps.version.outputs.app }}-build${{ steps.version.outputs.build }}"
+          $title = "EMail ${{ steps.version.outputs.app }} build ${{ steps.version.outputs.build }}"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title $title --notes "Download EMailSetup.exe below and run it to install or update EMail. Your mail, accounts and settings are kept." --target $env:GITHUB_SHA
+          }
+          gh release upload $tag installer/EMailSetup.exe --clobber
+          $global:LASTEXITCODE = 0

@@ -6,7 +6,7 @@ attachments can be opened and saved just like mail from a server.
 
 import time
 from email.message import EmailMessage
-from email.utils import format_datetime, formataddr
+from email.utils import format_datetime
 import datetime as dt
 
 from . import imapsync, mime, store

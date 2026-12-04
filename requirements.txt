@@ -1,0 +1,14 @@
+# Windows 10 support: Qt 6.12 is the last Qt that runs on Windows 10 (same rule as Vision Studio).
+PyQt6>=6.7,<6.13
+PyQt6-Qt6>=6.7,<6.13
+msal>=1.28
+google-auth>=2.29
+google-auth-oauthlib>=1.2
+requests>=2.31
+icalendar>=5.0
+recurring-ical-events>=2.2
+vobject>=0.9.7
+accessible_output2>=0.17
+pywin32>=306; sys_platform == "win32"
+libpff-python>=20231205; sys_platform == "win32"
+pyinstaller

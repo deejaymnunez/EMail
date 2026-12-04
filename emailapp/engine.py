@@ -375,9 +375,9 @@ class Engine(QObject):
         self.submit(account_id, guarded)
 
     def retry_outbox(self):
+        import email
+        import email.policy
         for row in store.q("SELECT * FROM outbox"):
-            import email
-            import email.policy
             msg = email.message_from_bytes(bytes(row["raw"]), policy=email.policy.default)
             store.run("DELETE FROM outbox WHERE id=?", (row["id"],))
             self.send(row["account_id"], msg, row["recipients"].split("\n"))

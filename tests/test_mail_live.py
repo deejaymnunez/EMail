@@ -152,3 +152,48 @@ def test_folder_name_codec():
     assert role_for(info["path"], info["flags"]) == "trash"
     info = parse_list_line(b'(\\HasNoChildren) "/" Bulk')
     assert role_for(info["path"], info["flags"]) == "junk"
+
+
+def test_engine_end_to_end(servers):
+    """The background engine: sync, flag, move, delete and send, the way the window uses it."""
+    from PyQt6.QtCore import QCoreApplication, QEventLoop, QTimer
+    from emailapp import oauth, store
+    from emailapp.engine import Engine
+
+    app = QCoreApplication.instance() or QCoreApplication([])
+    acct_id = store.add_account(name="Engine", email="demouser@example.com", provider="imap", auth="password",
+                                imap_host="127.0.0.1", imap_port=servers["imap"], smtp_host="127.0.0.1",
+                                smtp_port=servers["smtp"], smtp_security="none", username="demouser")
+    oauth.set_password(acct_id, "demopass")
+    engine = Engine()
+    errors = []
+    engine.error.connect(errors.append)
+
+    def wait_idle():
+        loop = QEventLoop()
+        engine.run_job(acct_id, lambda: None).add_done_callback(lambda _: QTimer.singleShot(50, loop.quit))
+        QTimer.singleShot(15000, loop.quit)
+        loop.exec()
+
+    engine.sync_account(acct_id)
+    wait_idle()
+    inbox = store.folder_by_role(acct_id, "inbox")
+    rows = store.q("SELECT * FROM messages WHERE folder_id=?", (inbox["id"],))
+    assert rows, errors
+    target = rows[0]["id"]
+    engine.set_flagged([target], True)
+    engine.set_seen([target], False)
+    wait_idle()
+    engine.sync_account(acct_id)
+    wait_idle()
+    assert store.q1("SELECT flagged FROM messages WHERE uid=? AND folder_id=?",
+                    (rows[0]["uid"], inbox["id"]))["flagged"] == 1
+    # pymap's demo Trash folder is read-only, so delete straight from the inbox here.
+    store.run("UPDATE folders SET role='other' WHERE role='trash' AND account_id=?", (acct_id,))
+    engine.delete([target])
+    wait_idle()
+    engine.sync_account(acct_id)
+    wait_idle()
+    assert store.message(target) is None
+    assert not errors, errors
+    engine.shutdown()

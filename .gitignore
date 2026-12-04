@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+build/
+dist/
+installer/
+*.spec
+client_ids.json
+.pytest_cache/

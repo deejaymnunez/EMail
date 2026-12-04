@@ -58,10 +58,13 @@ class AddAccountDialog(QDialog):
         self.password.setAccessibleName("Password")
         self.password_label = QLabel("&Password:")
         self.password_label.setBuddy(self.password)
+        self.use_password = QCheckBox("Use an app password instead of signing in with Yahoo")
+        self.use_password.toggled.connect(lambda _: self._show_auth())
         self.help_btn = QPushButton("Open the page to make an app password")
         self.help_btn.clicked.connect(self._open_help)
         form.addRow("&Email address:", self.email)
         form.addRow("Your &name:", self.display_name)
+        form.addRow("", self.use_password)
         form.addRow(self.password_label, self.password)
         form.addRow("", self.help_btn)
         p2.addLayout(form)
@@ -139,12 +142,30 @@ class AddAccountDialog(QDialog):
         else:
             self.sign_in()
 
+    def _auth(self):
+        """How this account will sign in. Yahoo uses browser sign-in once EMail has Yahoo's approval."""
+        p = providers.preset(self.provider)
+        if self.provider == "yahoo" and oauth.yahoo_ready() and not self.use_password.isChecked():
+            return "oauth_yahoo"
+        return p["auth"]
+
+    def _show_auth(self):
+        p = providers.preset(self.provider)
+        uses_password = self._auth() == "password"
+        self.password.setVisible(uses_password)
+        self.password_label.setVisible(uses_password)
+        self.help_btn.setVisible(uses_password and bool(p.get("password_help_url")))
+        self.use_password.setVisible(self.provider == "yahoo" and oauth.yahoo_ready())
+
     def go_details(self):
         self.provider = self.choices.currentItem().data(Qt.ItemDataRole.UserRole)
         p = providers.preset(self.provider)
-        uses_password = p["auth"] == "password"
+        self.use_password.setChecked(False)
         text = f"{p['label']}. {p['hint']}"
-        if p["auth"] == "oauth_google":
+        if self._auth() == "oauth_yahoo":
+            text = f"{p['label']}. When you choose Sign in, Yahoo's sign-in page opens in your browser. Sign in " \
+                   "with your normal Yahoo password and select Agree. No app password is needed."
+        elif p["auth"] == "oauth_google":
             text += " When you choose Sign in, Google's sign-in page opens in your browser. If you're already " \
                     "signed in there, choose your account and select Allow. The first time, Google may say it " \
                     "hasn't verified EMail: choose Advanced, then Go to EMail."
@@ -152,11 +173,9 @@ class AddAccountDialog(QDialog):
             text += " When you choose Sign in, Microsoft's sign-in page opens in your browser. Choose your " \
                     "account and select Accept."
         self.heading.setText(text)
-        self.password.setVisible(uses_password)
-        self.password_label.setVisible(uses_password)
         self.password_label.setText("&" + p.get("password_label", "Password") + ":")
         self.password.setAccessibleName(p.get("password_label", "Password"))
-        self.help_btn.setVisible(bool(p.get("password_help_url")))
+        self._show_auth()
         self.server_box.setVisible(self.provider == "imap")
         self.state.setText("")
         self._page(1)
@@ -187,7 +206,7 @@ class AddAccountDialog(QDialog):
             speech.speak(text)
 
     def sign_in(self):
-        p = providers.preset(self.provider)
+        p = dict(providers.preset(self.provider), auth=self._auth())
         email_addr = self.email.text().strip()
         if p["auth"] == "password" and "@" not in email_addr:
             QMessageBox.warning(self, "EMail", "Type your full email address.")
@@ -214,7 +233,8 @@ class AddAccountDialog(QDialog):
             worker.run(self._check_password, self._finished, self._failed)
         else:
             self._busy(True, "Waiting for you to finish signing in in your browser…")
-            fn = oauth.google_sign_in if p["auth"] == "oauth_google" else oauth.microsoft_sign_in
+            fn = {"oauth_google": oauth.google_sign_in, "oauth_yahoo": oauth.yahoo_sign_in}.get(
+                p["auth"], oauth.microsoft_sign_in)
             worker.run(lambda: fn(email_addr), self._oauth_finished, self._failed)
 
     def _fields(self, email_addr):
@@ -265,9 +285,10 @@ class AddAccountDialog(QDialog):
 
     def _oauth_finished(self, result):
         email_addr, name, token, first_token = result
-        p = providers.preset(self.provider)
+        p = dict(providers.preset(self.provider), auth=self._auth())
         if self.reconnect is not None:
             account_id = self.reconnect["id"]
+            store.update_account(account_id, auth=p["auth"])
         else:
             existing = store.q1("SELECT id FROM accounts WHERE lower(email)=?", (email_addr.lower(),))
             if existing:

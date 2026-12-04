@@ -1,6 +1,6 @@
 """Browser sign-in for Google and Microsoft accounts.
 
-When you add a Gmail or Outlook account, EMail opens the provider's own sign-in page in
+When you add a Gmail, Outlook or (once Yahoo approves EMail) Yahoo account, EMail opens the provider's own sign-in page in
 your web browser. If you are already signed in there, you only choose the account and
 press Allow. EMail then keeps a renewable token (encrypted, see secrets.py), so you are
 not asked again. EMail never sees your Google or Microsoft password.
@@ -19,6 +19,12 @@ from .providers import GOOGLE_SCOPES, MICROSOFT_GRAPH_SCOPES, MICROSOFT_MAIL_SCO
 
 GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token"
 GOOGLE_AUTH_URI = "https://accounts.google.com/o/oauth2/auth"
+YAHOO_AUTH_URI = "https://api.login.yahoo.com/oauth2/request_auth"
+YAHOO_TOKEN_URI = "https://api.login.yahoo.com/oauth2/get_token"
+YAHOO_USERINFO_URI = "https://api.login.yahoo.com/openid/v1/userinfo"
+# Must match a redirect URI registered for EMail in Yahoo's developer console.
+YAHOO_DEFAULT_REDIRECT = "http://localhost:8642/yahoo"
+YAHOO_SCOPES = "openid email profile mail-w"
 SUCCESS_PAGE = ("<html><head><title>EMail</title></head><body><h1>You're signed in.</h1>"
                 "<p>You can close this browser tab and go back to EMail.</p></body></html>")
 
@@ -49,12 +55,21 @@ def client_ids():
         "google_client_id": store.setting("google_client_id") or bundled.get("google_client_id", ""),
         "google_client_secret": store.setting("google_client_secret") or bundled.get("google_client_secret", ""),
         "microsoft_client_id": store.setting("microsoft_client_id") or bundled.get("microsoft_client_id", ""),
+        "yahoo_client_id": store.setting("yahoo_client_id") or bundled.get("yahoo_client_id", ""),
+        "yahoo_client_secret": store.setting("yahoo_client_secret") or bundled.get("yahoo_client_secret", ""),
+        "yahoo_redirect_uri": store.setting("yahoo_redirect_uri") or bundled.get("yahoo_redirect_uri", "")
+        or YAHOO_DEFAULT_REDIRECT,
     }
 
 
 def google_ready():
     ids = client_ids()
     return bool(ids["google_client_id"] and ids["google_client_secret"])
+
+
+def yahoo_ready():
+    ids = client_ids()
+    return bool(ids["yahoo_client_id"] and ids["yahoo_client_secret"])
 
 
 def microsoft_ready():
@@ -110,6 +125,101 @@ def _google_access_token(account_id):
     return creds.token
 
 
+# ------------------------------------------------------------------- Yahoo
+
+def _wait_for_browser_code(redirect_uri, auth_url, expected_state, timeout=600):
+    """Opens auth_url in the browser and waits for the provider to send the browser back to
+    redirect_uri on this PC. Returns the authorization code."""
+    import http.server
+    import webbrowser
+    from urllib.parse import parse_qs, urlparse
+
+    target = urlparse(redirect_uri)
+    result = {}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            url = urlparse(self.path)
+            if url.path.rstrip("/") != (target.path or "/").rstrip("/"):
+                self.send_response(404)
+                self.end_headers()
+                return
+            result.update({k: v[0] for k, v in parse_qs(url.query).items()})
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(SUCCESS_PAGE.encode("utf-8"))
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", target.port or 80), Handler)
+    server.timeout = 1
+    webbrowser.open(auth_url)
+    deadline = time.time() + timeout
+    try:
+        while not result and time.time() < deadline:
+            server.handle_request()
+    finally:
+        server.server_close()
+    if not result:
+        raise RuntimeError("Yahoo sign-in timed out. Try again.")
+    if result.get("error"):
+        raise RuntimeError("Yahoo sign-in was cancelled." if result["error"] == "access_denied"
+                           else f"Yahoo said: {result.get('error_description') or result['error']}")
+    if result.get("state") != expected_state:
+        raise RuntimeError("Yahoo sign-in didn't match this request. Try again.")
+    return result["code"]
+
+
+def yahoo_sign_in(login_hint=""):
+    """Opens Yahoo's sign-in page. Returns (email, display name, saved token data, first token)."""
+    import secrets as pysecrets
+    from urllib.parse import urlencode
+    import requests
+
+    if not yahoo_ready():
+        raise NotConfigured("Yahoo sign-in is not set up in this copy of EMail yet.")
+    ids = client_ids()
+    state = pysecrets.token_urlsafe(24)
+    params = {"client_id": ids["yahoo_client_id"], "redirect_uri": ids["yahoo_redirect_uri"],
+              "response_type": "code", "scope": YAHOO_SCOPES, "state": state, "language": "en-us",
+              "nonce": pysecrets.token_urlsafe(16)}
+    if login_hint:
+        params["login_hint"] = login_hint
+    code = _wait_for_browser_code(ids["yahoo_redirect_uri"], YAHOO_AUTH_URI + "?" + urlencode(params), state)
+    resp = requests.post(YAHOO_TOKEN_URI, data={"grant_type": "authorization_code", "code": code,
+                                                "redirect_uri": ids["yahoo_redirect_uri"]},
+                         auth=(ids["yahoo_client_id"], ids["yahoo_client_secret"]), timeout=30)
+    data = resp.json()
+    if "access_token" not in data:
+        raise RuntimeError(data.get("error_description") or data.get("error") or "Yahoo sign-in did not finish.")
+    info = requests.get(YAHOO_USERINFO_URI, headers={"Authorization": f"Bearer {data['access_token']}"},
+                        timeout=30).json()
+    email_addr = info.get("email") or login_hint
+    return email_addr, info.get("name", ""), {"refresh_token": data.get("refresh_token", "")}, \
+        (data["access_token"], time.time() + int(data.get("expires_in", 3600)) - 120)
+
+
+def _yahoo_access_token(account_id):
+    import requests
+
+    data = secrets.get(f"account:{account_id}:yahoo")
+    if not data or not data.get("refresh_token"):
+        raise SignInNeeded("Yahoo sign-in is missing.")
+    ids = client_ids()
+    resp = requests.post(YAHOO_TOKEN_URI, data={"grant_type": "refresh_token", "refresh_token": data["refresh_token"],
+                                                "redirect_uri": ids["yahoo_redirect_uri"]},
+                         auth=(ids["yahoo_client_id"], ids["yahoo_client_secret"]), timeout=30)
+    got = resp.json()
+    if "access_token" not in got:
+        raise SignInNeeded(f"Yahoo asked EMail to sign in again ({got.get('error', resp.status_code)}).")
+    if got.get("refresh_token") and got["refresh_token"] != data["refresh_token"]:
+        data["refresh_token"] = got["refresh_token"]
+        secrets.put(f"account:{account_id}:yahoo", data)
+    return got["access_token"], time.time() + int(got.get("expires_in", 3600)) - 120
+
+
 # --------------------------------------------------------------- Microsoft
 
 def _msal_app(cache_text=None):
@@ -159,9 +269,9 @@ def _microsoft_token(account_id, scopes):
 # ----------------------------------------------------------------- common
 
 def save_sign_in(account_id, provider_auth, token_data, first_token=None):
-    key = "google" if provider_auth == "oauth_google" else "microsoft"
+    key = {"oauth_google": "google", "oauth_yahoo": "yahoo"}.get(provider_auth, "microsoft")
     secrets.put(f"account:{account_id}:{key}", token_data)
-    if first_token and key == "microsoft":
+    if first_token and key in ("microsoft", "yahoo"):
         with _lock:
             _memory_tokens[(account_id, "mail")] = first_token
 
@@ -175,6 +285,12 @@ def access_token(account, purpose="mail"):
             return cached[0]
     if account["auth"] == "oauth_google":
         token, expires = _google_access_token(account_id), time.time() + 3000
+        with _lock:
+            _memory_tokens[(account_id, "mail")] = (token, expires)
+            _memory_tokens[(account_id, "api")] = (token, expires)
+        return token
+    if account["auth"] == "oauth_yahoo":
+        token, expires = _yahoo_access_token(account_id)
         with _lock:
             _memory_tokens[(account_id, "mail")] = (token, expires)
             _memory_tokens[(account_id, "api")] = (token, expires)

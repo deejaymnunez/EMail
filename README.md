@@ -3,7 +3,9 @@
 What Was Win Mail: a mail, calendar and people app for Windows 10 and 11, laid out like the
 classic Windows Mail app and built to work well with NVDA, JAWS and other screen readers.
 
-**Version 26.0, build 0.**
+**Version 26.0, build 1.**
+
+Website and privacy policy: https://deejaymnunez.github.io/EMail/
 
 ## Download
 
@@ -64,7 +66,12 @@ GitHub build reads these repository secrets (Settings > Secrets and variables > 
   organizational directory and personal Microsoft accounts", with a "Mobile and desktop
   applications" redirect URI of `http://localhost` and public client flows allowed.
 
-Without them the program still builds; Gmail and Outlook sign-in then say they aren't set up.
+- `EMAIL_YAHOO_CLIENT_ID` and `EMAIL_YAHOO_CLIENT_SECRET`: only after Yahoo approves EMail for mail access.
+  Register the redirect URI `http://localhost:8642/yahoo` in Yahoo's developer console. Until then Yahoo
+  accounts use app passwords.
+
+Without them the program still builds; Gmail and Outlook sign-in then say they aren't set up, and
+Yahoo uses app passwords.
 
 ## Building it yourself
 

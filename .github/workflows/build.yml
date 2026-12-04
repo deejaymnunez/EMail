@@ -55,10 +55,12 @@ jobs:
           GOOGLE_ID: ${{ secrets.EMAIL_GOOGLE_CLIENT_ID }}
           GOOGLE_SECRET: ${{ secrets.EMAIL_GOOGLE_CLIENT_SECRET }}
           MS_ID: ${{ secrets.EMAIL_MICROSOFT_CLIENT_ID }}
+          YAHOO_ID: ${{ secrets.EMAIL_YAHOO_CLIENT_ID }}
+          YAHOO_SECRET: ${{ secrets.EMAIL_YAHOO_CLIENT_SECRET }}
         run: |
           # These are filled in from the repository's secrets (Settings > Secrets and variables > Actions).
           # Without them the program still builds; Gmail and Outlook sign-in then say they aren't set up yet.
-          $ids = @{ google_client_id = "$env:GOOGLE_ID"; google_client_secret = "$env:GOOGLE_SECRET"; microsoft_client_id = "$env:MS_ID" }
+          $ids = @{ google_client_id = "$env:GOOGLE_ID"; google_client_secret = "$env:GOOGLE_SECRET"; microsoft_client_id = "$env:MS_ID"; yahoo_client_id = "$env:YAHOO_ID"; yahoo_client_secret = "$env:YAHOO_SECRET" }
           $ids | ConvertTo-Json | Out-File -Encoding utf8 client_ids.json
           if (-not $env:GOOGLE_ID) { Write-Host "::warning title=Google sign-in::EMAIL_GOOGLE_CLIENT_ID is not set" }
           if (-not $env:MS_ID) { Write-Host "::warning title=Microsoft sign-in::EMAIL_MICROSOFT_CLIENT_ID is not set" }

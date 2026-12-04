@@ -10,10 +10,13 @@ NS = {"d": "DAV:", "c": "urn:ietf:params:xml:ns:caldav", "card": "urn:ietf:param
 
 
 class Dav:
-    def __init__(self, base_url, username, password):
+    def __init__(self, base_url, username, password=None, bearer=None):
         self.base = base_url.rstrip("/") + "/"
         self.session = requests.Session()
-        self.session.auth = (username, password)
+        if bearer:
+            self.session.headers["Authorization"] = f"Bearer {bearer}"
+        else:
+            self.session.auth = (username, password)
         self.session.headers["User-Agent"] = "EMail for Windows"
 
     def request(self, method, url, body=None, depth=None, headers=None):

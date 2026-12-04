@@ -180,6 +180,9 @@ DEFAULT_SETTINGS = {
     "google_client_id": "",
     "google_client_secret": "",
     "microsoft_client_id": "",
+    "yahoo_client_id": "",
+    "yahoo_client_secret": "",
+    "yahoo_redirect_uri": "",
 }
 
 DEFAULT_CATEGORIES = [

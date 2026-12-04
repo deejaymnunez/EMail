@@ -148,7 +148,7 @@ class AccountClient:
             raise MailError(f"Couldn't reach {acct['imap_host']}. Check your internet connection. ({exc})") from exc
         user = acct["username"] or acct["email"]
         try:
-            if acct["auth"] in ("oauth_google", "oauth_microsoft"):
+            if acct["auth"] in ("oauth_google", "oauth_microsoft", "oauth_yahoo"):
                 token = oauth.access_token(acct, "mail")
                 imap.authenticate("XOAUTH2", lambda _: self._auth_string(user, token))
             else:
@@ -503,7 +503,7 @@ def send(account_row, msg, recipients):
     except (OSError, socket.timeout) as exc:
         raise MailError(f"Couldn't reach the sending server {host}. ({exc})") from exc
     try:
-        if acct["auth"] in ("oauth_google", "oauth_microsoft"):
+        if acct["auth"] in ("oauth_google", "oauth_microsoft", "oauth_yahoo"):
             token = oauth.access_token(acct, "mail")
             auth = base64.b64encode(f"user={user}\x01auth=Bearer {token}\x01\x01".encode()).decode()
             code, resp = server.docmd("AUTH", "XOAUTH2 " + auth)

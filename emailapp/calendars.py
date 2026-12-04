@@ -178,6 +178,8 @@ def _dav(acct):
     url = acct["caldav_url"] or preset(acct["provider"]).get("caldav_url")
     if not url:
         return None
+    if acct["auth"] == "oauth_yahoo":
+        return Dav(url, acct["username"] or acct["email"], bearer=oauth.access_token(acct, "api"))
     return Dav(url, acct["username"] or acct["email"], oauth.password(acct["id"]))
 
 

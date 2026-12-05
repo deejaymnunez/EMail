@@ -216,9 +216,13 @@ class ComposeWindow(QMainWindow):
             self.to_edit.setFocus()
             return
         bad = [a for _, a in self.to_edit.addresses() + self.cc_edit.addresses() + self.bcc_edit.addresses()
-               if "@" not in a]
+               if not mime.valid_address(a)]
         if bad:
-            QMessageBox.warning(self, "EMail", "These don't look like email addresses: " + ", ".join(bad))
+            text = ("This doesn't look like an email address, so the message wasn't sent: " if len(bad) == 1 else
+                    "These don't look like email addresses, so the message wasn't sent: ") + ", ".join(bad)
+            speech.speak(text)
+            QMessageBox.warning(self, "EMail", text)
+            self.to_edit.setFocus()
             return
         if not self.subject_edit.text().strip():
             if QMessageBox.question(self, "EMail", "This message has no subject. Send it anyway?") != \

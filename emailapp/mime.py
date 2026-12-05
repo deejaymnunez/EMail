@@ -30,6 +30,14 @@ def addresses(value):
     return out
 
 
+_ADDRESS = re.compile(r"^[^@\s/\\<>(),;:\"\[\]]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\.[A-Za-z]{2,}$")
+
+
+def valid_address(addr):
+    """True for a normal email address (name@example.com). Catches typos like name@example/com."""
+    return bool(_ADDRESS.match((addr or "").strip()))
+
+
 def format_addresses(pairs):
     return ", ".join(formataddr((n, a)) if n else a for n, a in pairs)
 

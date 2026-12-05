@@ -114,6 +114,7 @@ class AccountClient:
         self.imap = None
         self.selected = None
         self.capabilities = set()
+        self.connected_at = 0
 
     @property
     def account(self):
@@ -132,6 +133,11 @@ class AccountClient:
         return f"user={user}\x01auth=Bearer {token}\x01\x01".encode()
 
     def connect(self):
+        acct = self.account
+        if self.imap is not None and acct and acct["auth"].startswith("oauth") and \
+                time.time() - self.connected_at > 40 * 60:
+            # Sign-in tokens last about an hour; Microsoft ends the session when one runs out. Start fresh first.
+            self.close()
         if self.imap is not None:
             try:
                 self.imap.noop()
@@ -161,6 +167,7 @@ class AccountClient:
                                 f"Server said: {text}") from exc
             raise oauth.SignInNeeded(f"{acct['email']}: the sign-in was refused ({text}).") from exc
         self.imap = imap
+        self.connected_at = time.time()
         try:
             typ, data = imap.capability()
             self.capabilities = set(data[0].decode().upper().split()) if data and data[0] else set()
@@ -494,6 +501,7 @@ def send(account_row, msg, recipients):
     try:
         if security == "ssl":
             server = smtplib.SMTP_SSL(host, port, timeout=60, context=ssl.create_default_context())
+            server.ehlo()   # say hello before signing in (Gmail refuses otherwise)
         else:
             server = smtplib.SMTP(host, port, timeout=60)
             server.ehlo()

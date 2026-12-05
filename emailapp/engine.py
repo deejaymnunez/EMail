@@ -130,7 +130,14 @@ class Engine(QObject):
             self.status.emit(f"Syncing {acct['name']}…")
             client.connect()
             first = not store.folders(account_id)
-            client.sync_folders()
+            try:
+                client.sync_folders()
+            except DROPPED as exc:
+                # Dropped or expired session (Microsoft says AccessTokenExpired): sign in afresh and carry on.
+                log.info("connection to %s dropped (%s); reconnecting", acct["name"], exc)
+                client.close()
+                client.connect()
+                client.sync_folders()
             self.folders_changed.emit(account_id)
             folders = [f for f in store.folders(account_id) if f["selectable"] and f["role"] != "all"]
             folders.sort(key=lambda f: 0 if f["role"] == "inbox" else 1)
@@ -412,12 +419,47 @@ class Engine(QObject):
         self.submit(account_id, guarded)
 
     def retry_outbox(self):
+        """Tries the Outbox again. A message whose account was removed goes from the account with the same
+        address if there is one; a message that can't be sent is saved to Drafts and you're told why."""
         import email
         import email.policy
+        from email.utils import parseaddr
+        from . import mime
         for row in store.q("SELECT * FROM outbox"):
-            msg = email.message_from_bytes(bytes(row["raw"]), policy=email.policy.default)
+            try:
+                msg = email.message_from_bytes(bytes(row["raw"]), policy=email.policy.default)
+            except Exception:
+                log.exception("unreadable Outbox message %s removed", row["id"])
+                store.run("DELETE FROM outbox WHERE id=?", (row["id"],))
+                continue
+            recipients = [r for r in (row["recipients"] or "").split("\n") if r.strip()]
             store.run("DELETE FROM outbox WHERE id=?", (row["id"],))
-            self.send(row["account_id"], msg, row["recipients"].split("\n"))
+            account_id = row["account_id"]
+            acct = store.account(account_id)
+            from_addr = parseaddr(str(msg.get("From", "")))[1].lower()
+            if acct is None:
+                match = [a for a in store.accounts() if a["email"].lower() == from_addr and a["provider"] != "local"]
+                acct = match[0] if match else None
+            subject = str(msg.get("Subject", "")) or "(no subject)"
+            to_text = ", ".join(recipients) or "nobody"
+            problem = None
+            if acct is None:
+                problem = f"the account it was sent from ({from_addr or 'unknown'}) has been removed"
+            elif not recipients or any(not mime.valid_address(r) for r in recipients):
+                problem = "an address doesn't look right: " + ", ".join(r for r in recipients if not mime.valid_address(r))
+            if problem is None:
+                self.send(acct["id"], msg, recipients)
+                continue
+            text = f'The message "{subject}" to {to_text} couldn\'t be sent because {problem}. ' \
+                   "It's been saved in Drafts so you can fix it and send it again."
+            log.warning("Outbox: %s", text)
+            target = acct["id"] if acct else store.default_account_id()
+            if target is not None and store.folder_by_role(target, "drafts") is not None:
+                self.save_draft(target, msg)
+                self.error.emit(text)
+            else:
+                self.error.emit(text.replace("It's been saved in Drafts so you can fix it and send it again.",
+                                             "There was no Drafts folder to save it in."))
 
     def save_draft(self, account_id, msg, old_draft_id=None):
         drafts = store.folder_by_role(account_id, "drafts")

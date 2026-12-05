@@ -168,7 +168,7 @@ class AddAccountDialog(QDialog):
         elif p["auth"] == "oauth_google":
             text += " When you choose Sign in, Google's sign-in page opens in your browser. If you're already " \
                     "signed in there, choose your account and select Allow. The first time, Google may say it " \
-                    "hasn't verified EMail: choose Advanced, then Go to EMail."
+                    "hasn't verified EMail: choose Advanced, then "Go to EMail for Windows (unsafe)"."
         elif p["auth"] == "oauth_microsoft":
             text += " When you choose Sign in, Microsoft's sign-in page opens in your browser. Choose your " \
                     "account and select Accept."

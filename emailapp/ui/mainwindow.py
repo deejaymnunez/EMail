@@ -6,14 +6,14 @@ import logging
 import os
 import time
 
-from PyQt6.QtCore import QSize, Qt, QTimer
+from PyQt6.QtCore import QByteArray, QEvent, QSize, Qt, QTimer
 from PyQt6.QtGui import QAction, QActionGroup, QIcon, QKeySequence
 from PyQt6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout, QInputDialog, QLineEdit,
                              QMainWindow, QMenu, QMessageBox, QProgressDialog, QPushButton, QSplitter,
                              QStackedWidget, QSystemTrayIcon, QTabBar, QToolBar, QTreeWidget, QTreeWidgetItem,
                              QVBoxLayout, QWidget)
 
-from .. import mime, pstimport, speech, store
+from .. import mime, pstimport, speech, startup, store
 from ..engine import Engine
 from ..paths import resource_path
 from ..version import APP_NAME, FULL_VERSION
@@ -122,6 +122,8 @@ class MainWindow(QMainWindow):
             self.setWindowIcon(QIcon(icon_path))
         self.resize(1200, 760)
         self.engine = Engine()
+        self._quitting = False
+        self._maximized = True
         self.view = ("all_inboxes", 0)
         self.search_text = ""
         self._mark_timer = QTimer(self)
@@ -332,7 +334,7 @@ class MainWindow(QMainWindow):
         f.addAction(self._act("&Import an Outlook data file (.pst)…", self.import_pst))
         f.addSeparator()
         f.addAction(self.a_print)
-        f.addAction(self._act("E&xit", self.close))
+        f.addAction(self._act("E&xit", self.quit_app))
 
         m = mb.addMenu("&Message")
         self.message_menu = m
@@ -386,10 +388,77 @@ class MainWindow(QMainWindow):
         self.tray = QSystemTrayIcon(self.windowIcon() if not self.windowIcon().isNull() else
                                     QApplication.style().standardIcon(QApplication.style().StandardPixmap.SP_DialogOkButton), self)
         self.tray.setToolTip(APP_NAME)
-        self.tray.activated.connect(lambda _: (self.showNormal(), self.activateWindow()))
-        self.tray.messageClicked.connect(lambda: (self.showNormal(), self.activateWindow(), self.go_inbox()))
+        self.tray.activated.connect(self._tray_activated)
+        self.tray.messageClicked.connect(lambda: (self.show_window(), self.go_inbox()))
+        menu = QMenu(self)
+        menu.addAction("&Open EMail", self.show_window)
+        menu.addAction("&New message", lambda: self.compose())
+        menu.addAction("&Check for new mail", self.sync_all_loud)
+        menu.addSeparator()
+        menu.addAction("E&xit", self.quit_app)
+        self.tray_menu = menu
+        self.tray.setContextMenu(menu)
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray.show()
+
+    def _tray_activated(self, reason):
+        if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
+            self.show_window()
+
+    # --------------------------------------------------- window and tray
+
+    def restore_window_state(self):
+        """Opens the window the way it was left: maximized stays maximized. The first time, maximized."""
+        geometry = store.setting("window_geometry")
+        if geometry:
+            try:
+                self.restoreGeometry(QByteArray.fromBase64(geometry.encode()))
+            except Exception:
+                pass
+        self._maximized = store.setting("window_maximized", "1") != "0"
+
+    def save_window_state(self):
+        if self.isVisible() and not self.isMinimized():
+            self._maximized = self.isMaximized()
+        store.set_setting("window_maximized", self._maximized)
+        try:
+            store.set_setting("window_geometry", bytes(self.saveGeometry().toBase64()).decode())
+        except Exception:
+            pass
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange and not self.isMinimized() and self.isVisible():
+            self._maximized = self.isMaximized()
+            store.set_setting("window_maximized", self._maximized)
+
+    def show_window(self):
+        """Brings EMail back (from the tray, or another copy being opened), keeping it maximized if it was."""
+        if self._maximized:
+            self.showMaximized()
+        else:
+            self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        QTimer.singleShot(100, self.list.setFocus)
+
+    def handle_message_from_other_copy(self, text):
+        if text.lower().startswith("mailto:"):
+            self.show_window()
+            self.open_mailto(text)
+        elif text != "tray":
+            self.show_window()
+
+    def open_mailto(self, mailto):
+        from urllib.parse import parse_qs, unquote, urlparse
+        parts = urlparse(mailto)
+        query = {k.lower(): v[0] for k, v in parse_qs(parts.query).items()}
+        self.compose(to=unquote(parts.path), cc=query.get("cc", ""), subject=query.get("subject", ""),
+                     body=query.get("body", ""))
+
+    def quit_app(self):
+        self._quitting = True
+        self.close()
 
     def _apply_settings(self):
         minutes = max(1, int(store.setting("sync_minutes") or 2))
@@ -418,9 +487,21 @@ class MainWindow(QMainWindow):
         self.list.setFocus()
 
     def closeEvent(self, event):
+        keep = (store.setting_bool("close_to_tray") and not self._quitting
+                and QSystemTrayIcon.isSystemTrayAvailable() and self.tray.isVisible())
+        self.save_window_state()
+        if keep:
+            # Keep running in the system tray: mail keeps syncing and new mail is still announced.
+            event.ignore()
+            self.hide()
+            if not store.setting_bool("tray_hint_given"):
+                store.set_setting("tray_hint_given", True)
+                speech.speak("EMail is still running in the system tray. To quit, use Exit on the File menu.")
+            return
         self.engine.shutdown()
         self.tray.hide()
         super().closeEvent(event)
+        QApplication.quit()
 
     def show_status(self, text):
         self.statusBar().showMessage(text, 15000)
@@ -1018,13 +1099,14 @@ class MainWindow(QMainWindow):
         win.activateWindow()
 
     def _default_send_account(self):
-        if self.view[0] == "folder":
+        """Inside one account's folder, that account (like Windows Mail); everywhere else, the default account."""
+        if self.view[0] == "folder" and self.isVisible():
             f = store.folder(self.view[1])
             if f:
-                return f["account_id"]
-        mid = self.list.current_id()
-        row = store.message(mid) if mid else None
-        return row["account_id"] if row else None
+                acct = store.account(f["account_id"])
+                if acct and acct["provider"] != "local":
+                    return f["account_id"]
+        return store.default_account_id()
 
     def _with_body(self, message_id, then):
         row = store.message(message_id)
@@ -1104,6 +1186,9 @@ class MainWindow(QMainWindow):
     def add_account(self, provider=None):
         dlg = AddAccountDialog(self, provider)
         if dlg.exec() and dlg.account_id:
+            if not store.setting("default_account"):
+                store.set_setting("default_account", store.default_account_id())
+            startup.apply()
             self.engine.sync_account(dlg.account_id)
             self.engine.sync_extras(dlg.account_id)
             self.refresh_nav()
@@ -1136,6 +1221,9 @@ class MainWindow(QMainWindow):
         self.engine.forget_account(account_id)
         store.remove_account(account_id)
         oauth.forget(account_id)
+        if str(store.setting("default_account")) == str(account_id):
+            store.set_setting("default_account", store.default_account_id() or "")
+        startup.apply()
         self.view = ("all_inboxes", 0)
         self.refresh_nav()
         self.reload_list()
@@ -1223,6 +1311,7 @@ class MainWindow(QMainWindow):
     def open_settings(self):
         if SettingsDialog(self).exec():
             self._apply_settings()
+            startup.apply()
             self.refresh_nav()
 
     def show_shortcuts(self):

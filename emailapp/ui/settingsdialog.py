@@ -69,7 +69,12 @@ class SettingsDialog(QDialog):
         self.sync_minutes.setSuffix(" minutes")
         self.sync_minutes.setAccessibleName("Check for new mail every")
         g.addRow("Check for new mail &every:", self.sync_minutes)
-        self.widgets += [self.scheme, self.reading, self.mark, self.listfmt]
+        self.close_choice = _combo("When I close the window", [("Keep EMail running in the system tray", "1"),
+                                                                ("Exit EMail", "0")], "close_to_tray")
+        g.addRow("When I &close the window:", self.close_choice)
+        self.start_box = _check("Start EMail in the system tray when I sign in to Windows", "start_with_windows")
+        g.addRow(self.start_box)
+        self.widgets += [self.scheme, self.reading, self.mark, self.listfmt, self.close_choice, self.start_box]
         self.tabs.addTab(general, "&General")
 
         # Notifications
@@ -86,7 +91,15 @@ class SettingsDialog(QDialog):
 
         # Accounts
         accounts = QWidget()
-        a = QHBoxLayout(accounts)
+        outer = QVBoxLayout(accounts)
+        top = QFormLayout()
+        self.default_account = QComboBox()
+        self.default_account.setAccessibleName("Default account, used for new messages. Replies come from the "
+                                               "account the message was sent to.")
+        top.addRow("&Default account:", self.default_account)
+        outer.addLayout(top)
+        a = QHBoxLayout()
+        outer.addLayout(a)
         self.account_list = QListWidget()
         self.account_list.setAccessibleName("Accounts")
         self.account_list.currentRowChanged.connect(self._load_account)
@@ -188,6 +201,15 @@ class SettingsDialog(QDialog):
     # ------------------------------------------------------------ accounts
 
     def _fill_accounts(self, select_id=None):
+        chosen = self.default_account.currentData() if self.default_account.count() else store.default_account_id()
+        self.default_account.clear()
+        for acct in store.accounts():
+            if acct["provider"] != "local":
+                self.default_account.addItem(f"{acct['name']}, {acct['email']}", acct["id"])
+        i = self.default_account.findData(chosen)
+        if i < 0:
+            i = self.default_account.findData(store.default_account_id())
+        self.default_account.setCurrentIndex(max(0, i))
         self.account_list.clear()
         for acct in store.accounts():
             item = QListWidgetItem(f"{acct['name']}, {acct['email']}")
@@ -312,6 +334,8 @@ class SettingsDialog(QDialog):
             elif isinstance(w, QComboBox):
                 store.set_setting(key, w.currentData())
         store.set_setting("sync_minutes", self.sync_minutes.value())
+        if self.default_account.count():
+            store.set_setting("default_account", self.default_account.currentData())
         store.set_setting("google_client_id", self.google_id.text().strip())
         store.set_setting("google_client_secret", self.google_secret.text().strip())
         store.set_setting("microsoft_client_id", self.ms_id.text().strip())

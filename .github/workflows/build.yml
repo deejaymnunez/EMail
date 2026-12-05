@@ -77,7 +77,7 @@ jobs:
           pyinstaller --noconfirm --onedir --windowed --name EMail --icon EMail.ico `
             --add-data "client_ids.json;." --add-data "EMail.ico;." `
             --collect-all accessible_output2 --collect-submodules google --hidden-import pypff `
-            --hidden-import win32com.client --hidden-import PyQt6.QtPrintSupport `
+            --hidden-import win32com.client --hidden-import PyQt6.QtPrintSupport --hidden-import PyQt6.QtNetwork `
             --collect-data webview --collect-binaries webview --collect-all pythonnet --collect-all clr_loader `
             --exclude-module PyQt6.QtWebEngineCore --exclude-module PyQt6.QtWebEngineWidgets EMail.py
           Get-Item dist\EMail\EMail.exe

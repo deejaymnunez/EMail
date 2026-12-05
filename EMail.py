@@ -91,6 +91,8 @@ def self_test():
     from emailapp.ui.mainwindow import MainWindow
     MainWindow._startup = lambda self: None
     app = QApplication(sys.argv)
+    from emailapp import startup
+    startup.send_to_running("show")   # loads the part that stops a second copy starting
     window = MainWindow()
     window.move(-3000, -3000)
     window.show()
@@ -161,15 +163,28 @@ def main():
     app.setApplicationName(APP_NAME)
     app.setApplicationDisplayName(APP_NAME)
     app.setOrganizationName(APP_NAME)
-    window = MainWindow()
-    window.show()
+    app.setQuitOnLastWindowClosed(False)   # EMail can keep running in the system tray
+    from emailapp import startup, store
     mailto = next((a for a in sys.argv[1:] if a.lower().startswith("mailto:")), None)
+    in_tray = "--tray" in sys.argv
+    # Already running? Hand over to that copy instead of starting a second one.
+    if startup.send_to_running(mailto or ("tray" if in_tray else "show")):
+        log.info("EMail is already running; handed over to it")
+        return
+    window = MainWindow()
+    window.copy_server = startup.listen(window, window.handle_message_from_other_copy)
+    # Windows signing out or an installer closing EMail: really quit, don't hide in the tray.
+    app.commitDataRequest.connect(lambda *_: setattr(window, "_quitting", True))
+    app.aboutToQuit.connect(window.save_window_state)
+    window.restore_window_state()
+    startup.apply()
+    if in_tray and store.accounts() and window.tray.isVisible():
+        log.info("started in the system tray")
+    else:
+        window.show_window()
     if mailto:  # opened from an email link
-        from urllib.parse import parse_qs, unquote, urlparse
-        parts = urlparse(mailto)
-        query = {k.lower(): v[0] for k, v in parse_qs(parts.query).items()}
-        window.compose(to=unquote(parts.path), cc=query.get("cc", ""), subject=query.get("subject", ""),
-                       body=query.get("body", ""))
+        window.show_window()
+        window.open_mailto(mailto)
     sys.exit(app.exec())
 
 

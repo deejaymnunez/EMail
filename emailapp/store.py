@@ -182,6 +182,9 @@ DEFAULT_SETTINGS = {
     "list_format": "sender_first",        # sender_first or subject_first
     "show_preview": "1",
     "compose_html": "1",
+    "close_to_tray": "1",                 # closing the window keeps EMail running in the system tray
+    "start_with_windows": "1",            # once an account is added, EMail starts in the tray when you sign in
+    "default_account": "",                # account id used for new messages; empty = the first account
     "google_client_id": "",
     "google_client_secret": "",
     "microsoft_client_id": "",
@@ -311,6 +314,18 @@ def update_account(account_id, **fields):
         return
     sets = ", ".join(f"{k}=?" for k in fields)
     run(f"UPDATE accounts SET {sets} WHERE id=?", tuple(fields.values()) + (account_id,))
+
+
+def default_account_id():
+    """The account new messages are sent from: the one chosen in Settings, else the first one added."""
+    real = [a for a in accounts() if a["provider"] != "local"] or list(accounts())
+    if not real:
+        return None
+    chosen = setting("default_account")
+    for a in real:
+        if str(a["id"]) == str(chosen):
+            return a["id"]
+    return real[0]["id"]
 
 
 def remove_account(account_id):

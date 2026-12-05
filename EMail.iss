@@ -73,3 +73,19 @@ Root: HKLM; Subkey: "Software\Classes\EMail.mailto\shell\open\command"; ValueTyp
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+; Close EMail if it's running in the system tray, and stop it starting with Windows.
+Filename: "{sys}\taskkill.exe"; Parameters: "/f /im {#MyAppExeName}"; Flags: runhidden; RunOnceId: "CloseEMail"
+Filename: "{sys}\reg.exe"; Parameters: "delete HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v EMail /f"; Flags: runhidden; RunOnceId: "RemoveStartup"
+
+[Code]
+// EMail may be running in the system tray; close it so the update can replace its files.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/f /im {#MyAppExeName}', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Sleep(500);
+  Result := '';
+end;

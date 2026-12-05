@@ -16,7 +16,7 @@ from PyQt6.QtGui import QDesktopServices, QImage, QKeySequence, QShortcut, QText
 from PyQt6.QtWidgets import (QDialog, QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
                              QPushButton, QTextBrowser, QVBoxLayout, QWidget)
 
-from .. import mime, store
+from .. import mime, speech, store
 from .compose import temp_copy
 
 
@@ -190,11 +190,20 @@ def _html_to_plain_linked(markup):
 
 
 class Reader(QWidget):
+    """The message, as a web document (default, like classic Outlook) or as a simple text view."""
+
     def __init__(self, parent=None):
         super().__init__(parent)
+        from .webview import MessageView
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        self.browser = MessageBrowser(self)
+        self.simple = store.setting_bool("simple_view")
+        if self.simple:
+            self.browser = MessageBrowser(self)
+        else:
+            self.browser = MessageView(self)
+            self.browser.show_pictures_requested.connect(self.show_pictures)
+            self.browser.trust_requested.connect(self.trust_sender)
         layout.addWidget(self.browser, 1)
         self.att_row = QWidget()
         row = QHBoxLayout(self.att_row)
@@ -218,28 +227,61 @@ class Reader(QWidget):
         self.message_id = 0
         self.parsed = None
         self.plain_only = False
-        links = QShortcut(QKeySequence("Ctrl+Shift+L"), self)
-        links.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-        links.activated.connect(self.show_links)
+        self.pictures_for = set()     # messages whose pictures were downloaded on request
+        for keys, fn in (("Ctrl+Shift+L", self.show_links), ("Ctrl+Shift+P", self.show_pictures)):
+            sc = QShortcut(QKeySequence(keys), self)
+            sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            sc.activated.connect(fn)
+
+    def focus_message(self):
+        if self.simple:
+            self.browser.setFocus()
+        else:
+            self.browser.focus_document()
 
     def show_links(self):
-        found = links_in(self.browser.document())
+        found = links_in(self.browser.document()) if self.simple else list(self.browser.links)
         if not found:
             QMessageBox.information(self, "Links", "This message has no links.")
             return
         LinksDialog(self, found).exec()
 
+    def show_pictures(self):
+        if not self.message_id or self.simple:
+            return
+        self.pictures_for.add(self.message_id)
+        row = store.message(self.message_id)
+        if row:
+            self.show_message(row)
+            speech.speak("Pictures downloaded")
+
+    def trust_sender(self):
+        row = store.message(self.message_id) if self.message_id else None
+        if not row:
+            return
+        from .webview import trust
+        trust(row["sender_email"])
+        self.show_message(row)
+        speech.speak(f"Pictures from {row['sender_name'] or row['sender_email']} will always be downloaded")
+
     def clear(self, text=""):
         self.message_id = 0
         self.parsed = None
-        self.browser.inline = {}
-        self.browser.setPlainText(text)
+        if self.simple:
+            self.browser.inline = {}
+            self.browser.setPlainText(text)
+        else:
+            self.browser.show_text(text)
         self.attachments.clear()
         self.att_row.hide()
 
     def show_loading(self, row):
         self.message_id = row["id"]
-        self.browser.setPlainText(self._header_text(row, []) + "\n\nDownloading the message…")
+        text = self._header_text(row, []) + "\n\nDownloading the message…"
+        if self.simple:
+            self.browser.setPlainText(text)
+        else:
+            self.browser.show_text(text)
 
     def _header_text(self, row, attachments):
         lines = [f"From: {row['sender_name']} <{row['sender_email']}>" if row["sender_name"] else f"From: {row['sender_email']}"]
@@ -266,16 +308,22 @@ class Reader(QWidget):
         self.parsed = mime.parse(raw) if raw else {"attachments": [], "body_html": row["body_html"],
                                                    "body_text": row["body_text"]}
         visible = [a for a in self.parsed["attachments"] if not a["inline"]]
-        self.browser.inline = {a["content_id"]: a["data"] for a in self.parsed["attachments"] if a["content_id"]}
-        header = self._header_text(row, visible)
-        head_html = "<p>" + "<br>".join(html_lib.escape(line) for line in header.split("\n")) + "</p>"
-        if self.parsed["body_html"] and not self.plain_only:
-            body = "<hr>" + self.parsed["body_html"]
-        elif self.parsed["body_html"]:
-            body = "<p>" + _html_to_plain_linked(self.parsed["body_html"]) + "</p>"
+        if self.simple:
+            self.browser.inline = {a["content_id"]: a["data"] for a in self.parsed["attachments"] if a["content_id"]}
+            header = self._header_text(row, visible)
+            head_html = "<p>" + "<br>".join(html_lib.escape(line) for line in header.split("\n")) + "</p>"
+            if self.parsed["body_html"] and not self.plain_only:
+                body = "<hr>" + self.parsed["body_html"]
+            elif self.parsed["body_html"]:
+                body = "<p>" + _html_to_plain_linked(self.parsed["body_html"]) + "</p>"
+            else:
+                body = "<p>" + _text_to_linked_html(self.parsed["body_text"]) + "</p>"
+            self.browser.setHtml(head_html + body)
         else:
-            body = "<p>" + _text_to_linked_html(self.parsed["body_text"]) + "</p>"
-        self.browser.setHtml(head_html + body)
+            from .webview import build_message_html, trusted
+            allowed = row["id"] in self.pictures_for or trusted(row["sender_email"])
+            page = build_message_html(row, self.parsed, visible, self.plain_only, allowed)
+            self.browser.show_document(row["subject"] or "(no subject)", page, allow_remote=allowed)
         self.attachments.clear()
         for i, a in enumerate(self.parsed["attachments"]):
             if a["inline"]:
@@ -341,4 +389,7 @@ class Reader(QWidget):
         from PyQt6.QtPrintSupport import QPrintDialog, QPrinter
         printer = QPrinter()
         if QPrintDialog(printer, self).exec():
-            self.browser.document().print(printer)
+            if self.simple:
+                self.browser.document().print(printer)
+            else:
+                self.browser.print(printer)

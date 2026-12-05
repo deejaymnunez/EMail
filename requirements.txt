@@ -1,6 +1,10 @@
 # Windows 10 support: Qt 6.12 is the last Qt that runs on Windows 10 (same rule as Vision Studio).
-PyQt6>=6.7,<6.13
-PyQt6-Qt6>=6.7,<6.13
+# The message view uses Qt WebEngine, which must be exactly the same Qt version as the rest of Qt.
+# 6.11 is the newest Qt with a matching WebEngine package for Python; it supports Windows 10.
+PyQt6==6.11.0
+PyQt6-Qt6==6.11.2
+PyQt6-WebEngine==6.11.0
+PyQt6-WebEngine-Qt6==6.11.2
 msal>=1.28
 google-auth>=2.29
 google-auth-oauthlib>=1.2

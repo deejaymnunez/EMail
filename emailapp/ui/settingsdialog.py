@@ -131,6 +131,21 @@ class SettingsDialog(QDialog):
         c.addLayout(col)
         self.tabs.addTab(cats, "&Categories")
 
+        # Pictures: senders whose pictures always download, like Outlook's safe senders
+        pics = QWidget()
+        pl = QHBoxLayout(pics)
+        self.trusted_list = QListWidget()
+        self.trusted_list.setAccessibleName("Senders whose pictures are always downloaded")
+        pl.addWidget(self.trusted_list, 1)
+        pcol = QVBoxLayout()
+        remove_trusted = QPushButton("&Remove sender")
+        remove_trusted.clicked.connect(self._remove_trusted)
+        pcol.addWidget(remove_trusted)
+        pcol.addStretch(1)
+        pl.addLayout(pcol)
+        self.tabs.addTab(pics, "&Pictures")
+        self._fill_trusted()
+
         # Advanced
         adv = QWidget()
         f = QFormLayout(adv)
@@ -221,6 +236,21 @@ class SettingsDialog(QDialog):
     def _add_account(self):
         self.main.add_account()
         self._fill_accounts()
+
+    # ------------------------------------------------------------ pictures
+
+    def _fill_trusted(self):
+        self.trusted_list.clear()
+        for r in store.q("SELECT email FROM trusted_senders ORDER BY email"):
+            self.trusted_list.addItem(r["email"])
+        if self.trusted_list.count() == 0:
+            self.trusted_list.addItem("No senders yet. Use \"Always download pictures\" in a message to add one.")
+
+    def _remove_trusted(self):
+        item = self.trusted_list.currentItem()
+        if item and "@" in item.text():
+            store.run("DELETE FROM trusted_senders WHERE email=?", (item.text(),))
+            self._fill_trusted()
 
     # ---------------------------------------------------------- categories
 

@@ -73,16 +73,19 @@ jobs:
       - name: Build with PyInstaller
         shell: pwsh
         run: |
-          pyinstaller --noconfirm --onefile --windowed --name EMail --icon EMail.ico `
+          # A folder build (not one big .exe): the message view (Qt WebEngine) starts much faster this way.
+          pyinstaller --noconfirm --onedir --windowed --name EMail --icon EMail.ico `
             --add-data "client_ids.json;." --add-data "EMail.ico;." `
             --collect-all accessible_output2 --collect-submodules google --hidden-import pypff `
-            --hidden-import win32com.client --hidden-import PyQt6.QtPrintSupport EMail.py
-          Get-Item dist\EMail.exe
+            --hidden-import win32com.client --hidden-import PyQt6.QtPrintSupport `
+            --hidden-import PyQt6.QtWebEngineWidgets --hidden-import PyQt6.QtWebEngineCore EMail.py
+          Get-Item dist\EMail\EMail.exe
+          if (-not (Get-ChildItem -Recurse dist\EMail -Filter QtWebEngineProcess.exe)) { throw "The message view (QtWebEngineProcess.exe) is missing from the build" }
 
       - name: Check the packaged program starts
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath dist\EMail.exe -ArgumentList "--self-test" -Wait -PassThru
+          $p = Start-Process -FilePath dist\EMail\EMail.exe -ArgumentList "--self-test" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "EMail.exe --self-test failed with exit code $($p.ExitCode)" }
           Write-Host "The packaged program started and closed cleanly."
 
@@ -90,7 +93,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: EMail-App
-          path: dist/EMail.exe
+          path: dist/EMail/
 
       - name: Install Inno Setup
         shell: pwsh

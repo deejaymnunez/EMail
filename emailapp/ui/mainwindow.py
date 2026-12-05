@@ -48,6 +48,7 @@ class MessageWindow(QMainWindow):
         central = QWidget(self)
         layout = QVBoxLayout(central)
         self.reader = Reader(central)
+        self.reader.plain_only = main.reader.plain_only
         layout.addWidget(self.reader, 1)
         # Buttons Tab reaches after the message and its attachments.
         buttons = QHBoxLayout()
@@ -83,12 +84,12 @@ class MessageWindow(QMainWindow):
             self.reader.show_loading(row)
             main.engine.body_ready.connect(self._ready)
             main.engine.load_body(message_id)
-        self.reader.browser.setFocus()
+        self.reader.focus_message()
 
     def _ready(self, mid):
         if mid == self.message_id and store.message(mid):
             self.reader.show_message(store.message(mid))
-            self.reader.browser.setFocus()
+            self.reader.focus_message()
 
     def closeEvent(self, event):
         try:
@@ -208,7 +209,7 @@ class MainWindow(QMainWindow):
         self.list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.list.customContextMenuRequested.connect(lambda pos: self.message_menu.exec(self.list.viewport().mapToGlobal(pos)))
         self.reader = Reader()
-        self.reader.plain_only = store.setting("plain_text", "1") == "1"
+        self.reader.plain_only = store.setting_bool("plain_text")
         self.mail_split = QSplitter(Qt.Orientation.Horizontal)
         self.mail_split.addWidget(self.list)
         self.mail_split.addWidget(self.reader)
@@ -284,7 +285,10 @@ class MainWindow(QMainWindow):
         self.a_conversations = A("Group by &conversation", self._toggle_conversations, checkable=True)
         self.a_focused_inbox = A("&Focused inbox", self._toggle_focused, checkable=True)
         self.a_plain = A("Show messages as &plain text", self._toggle_plain, checkable=True)
-        self.a_plain.setChecked(store.setting("plain_text", "1") == "1")
+        self.a_plain.setChecked(store.setting_bool("plain_text"))
+        self.a_simple = A("Use the simple message &view (no browse mode; takes effect after restarting EMail)",
+                          self._toggle_simple, checkable=True)
+        self.a_simple.setChecked(store.setting_bool("simple_view"))
         self.list_only = [self.a_delete, self.a_archive, self.a_flag]
         self.apply_shortcuts()
 
@@ -326,7 +330,7 @@ class MainWindow(QMainWindow):
 
         v = mb.addMenu("&View")
         for a in (self.a_go_mail, self.a_go_cal, self.a_go_people, self.a_go_inbox, None, self.a_conversations,
-                  self.a_focused_inbox, self.a_focus_toggle, self.a_plain):
+                  self.a_focused_inbox, self.a_focus_toggle, self.a_plain, self.a_simple):
             v.addSeparator() if a is None else v.addAction(a)
         pane = v.addMenu("&Reading pane")
         group = QActionGroup(self)
@@ -555,6 +559,8 @@ class MainWindow(QMainWindow):
         target = order[(i + step) % len(order)]
         if target is self.stack.currentWidget():
             target.focusNextChild()
+        elif target is self.reader.browser:
+            self.reader.focus_message()
         else:
             target.setFocus()
 
@@ -734,7 +740,7 @@ class MainWindow(QMainWindow):
         win.show()
         win.raise_()
         win.activateWindow()
-        win.reader.browser.setFocus()
+        win.reader.focus_message()
 
     # ------------------------------------------------------------- actions
 
@@ -866,6 +872,10 @@ class MainWindow(QMainWindow):
         self._update_focus_tabs()
         self.list._signature = None
         self.reload_list()
+
+    def _toggle_simple(self):
+        store.set_setting("simple_view", self.a_simple.isChecked())
+        QMessageBox.information(self, APP_NAME, "Restart EMail for the message view to change.")
 
     def _toggle_plain(self):
         store.set_setting("plain_text", self.a_plain.isChecked())

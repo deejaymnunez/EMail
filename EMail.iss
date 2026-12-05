@@ -48,8 +48,12 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Shortcuts:"
 Name: "mailto"; Description: "Use EMail for email links (mailto:)"; GroupDescription: "Default mail program:"; Flags: unchecked
 
+[InstallDelete]
+; Earlier builds were a single EMail.exe; the folder build replaces it.
+Type: files; Name: "{app}\EMail.exe"
+
 [Files]
-Source: "dist\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "dist\EMail\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

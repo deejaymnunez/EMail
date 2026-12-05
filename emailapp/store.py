@@ -149,6 +149,9 @@ CREATE TABLE IF NOT EXISTS events (
     deleted INTEGER DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS ix_events_start ON events(start);
+CREATE TABLE IF NOT EXISTS trusted_senders (
+    email TEXT PRIMARY KEY
+);
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -168,7 +171,8 @@ DEFAULT_SETTINGS = {
     "conversation_view": "0",
     "focused_inbox": "0",
     "reading_pane": "right",              # right, bottom, off
-    "plain_text": "1",                    # show messages as plain text (lighter for screen readers)
+    "plain_text": "0",                    # show messages as plain text instead of formatted
+    "simple_view": "0",                   # 1 = the old text-box message view instead of the web document
     "mark_read": "on_open",               # on_open, immediately, after_5_seconds, never
     "sync_minutes": "2",
     "notify_new_mail": "1",
@@ -214,11 +218,15 @@ def connect():
                 conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", (key, value))
             # Settings that changed their default in a later build are moved to the new default once.
             version = conn.execute("SELECT value FROM settings WHERE key='settings_version'").fetchone()
-            if version is None or int(version["value"] or 0) < 5:
-                for key in ("mark_read", "plain_text"):
-                    conn.execute("UPDATE settings SET value=? WHERE key=?", (DEFAULT_SETTINGS[key], key))
-                conn.execute("INSERT INTO settings(key, value) VALUES ('settings_version', '5') "
-                             "ON CONFLICT(key) DO UPDATE SET value='5'")
+            old = int(version["value"] or 0) if version else 0
+            if old < 5:
+                conn.execute("UPDATE settings SET value=? WHERE key='mark_read'", (DEFAULT_SETTINGS["mark_read"],))
+            if old < 7:
+                # Build 7 shows messages as formatted documents (like classic Outlook) by default.
+                conn.execute("UPDATE settings SET value=? WHERE key='plain_text'", (DEFAULT_SETTINGS["plain_text"],))
+            if old < 7:
+                conn.execute("INSERT INTO settings(key, value) VALUES ('settings_version', '7') "
+                             "ON CONFLICT(key) DO UPDATE SET value='7'")
             if not conn.execute("SELECT 1 FROM categories LIMIT 1").fetchone():
                 for i, (name, color) in enumerate(DEFAULT_CATEGORIES):
                     conn.execute("INSERT INTO categories(name, color, sort) VALUES (?, ?, ?)", (name, color, i))

@@ -75,6 +75,7 @@ def self_test():
     if sys.platform == "win32" and not pstimport.available():
         raise SystemExit(3)
     speech.speak("")
+    from PyQt6 import QtWebEngineWidgets  # noqa: F401
     from PyQt6.QtCore import QTimer
     from PyQt6.QtWidgets import QApplication
     from emailapp.ui.mainwindow import MainWindow
@@ -85,8 +86,20 @@ def self_test():
     window.go(1)
     window.go(2)
     window.go(0)
-    QTimer.singleShot(500, app.quit)
+    # The message view must load and render a page in the packaged program.
+    rendered = {}
+    view = window.reader.browser
+    if hasattr(view, "show_document"):
+        view.loadFinished.connect(lambda ok: rendered.setdefault("ok", ok))
+        view.show_document("Self test", "</head><body><h1>Self test</h1><p>EMail works.</p></body></html>")
+        QTimer.singleShot(20000, app.quit)
+        view.loadFinished.connect(lambda ok: QTimer.singleShot(200, app.quit))
+    else:
+        rendered["ok"] = True
+        QTimer.singleShot(500, app.quit)
     app.exec()
+    if not rendered.get("ok"):
+        raise SystemExit(4)
     window.engine.shutdown()
     with open(os.path.join(os.environ["EMAIL_DATA_DIR"], "selftest.ok"), "w") as f:
         f.write("ok")
@@ -119,6 +132,7 @@ def main():
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("EMail.Mail")
         except Exception:
             pass
+    from PyQt6 import QtWebEngineWidgets  # noqa: F401  (must be loaded before the application starts)
     from PyQt6.QtWidgets import QApplication
     from emailapp.ui.mainwindow import MainWindow
 

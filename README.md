@@ -3,7 +3,7 @@
 What Was Win Mail: a mail, calendar and people app for Windows 10 and 11, laid out like the
 classic Windows Mail app and built to work well with NVDA, JAWS and other screen readers.
 
-**Version 26.0, build 3.**
+**Version 26.0, build 4.**
 
 Website and privacy policy: https://deejaymnunez.github.io/EMail/
 
@@ -49,6 +49,7 @@ accounts and settings are kept (they live in `%APPDATA%\EMail`).
 | Sync | F5 or Ctrl+M |
 | Mail / Calendar / People | Ctrl+1 / Ctrl+2 / Ctrl+3 |
 | All inboxes | Ctrl+Shift+I |
+| Open a message in its own window | Enter (Escape closes it) |
 | Next / previous pane | F6 / Shift+F6 |
 | Settings | Ctrl+comma |
 

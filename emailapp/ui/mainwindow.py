@@ -67,7 +67,9 @@ class MessageWindow(QMainWindow):
         esc.triggered.connect(self.close)
         self.addAction(esc)
         self.resize(820, 700)
-        if row["body_loaded"]:
+        sender = row["sender_name"] or row["sender_email"] or "unknown sender"
+        self.reader.browser.setAccessibleName(f"Message from {sender}")
+        if row["body_loaded"] or store.account(row["account_id"])["provider"] == "local":
             self.reader.show_message(row)
         else:
             self.reader.show_loading(row)
@@ -78,6 +80,17 @@ class MessageWindow(QMainWindow):
     def _ready(self, mid):
         if mid == self.message_id and store.message(mid):
             self.reader.show_message(store.message(mid))
+            self.reader.browser.setFocus()
+
+    def closeEvent(self, event):
+        try:
+            self.main.engine.body_ready.disconnect(self._ready)
+        except (TypeError, RuntimeError):
+            pass
+        super().closeEvent(event)
+        # Back to the same message in the list.
+        self.main.activateWindow()
+        self.main.list.setFocus()
 
     def _delete(self):
         self.main.engine.delete([self.message_id])
@@ -133,6 +146,7 @@ class MainWindow(QMainWindow):
         self.refresh_nav()
         self.reload_list()
         QTimer.singleShot(300, self._startup)
+        QTimer.singleShot(1500, speech.warm_up)
 
     # ---------------------------------------------------------------- layout
 
@@ -384,61 +398,79 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ nav
 
-    def refresh_nav(self):
-        current = self.view
-        self.nav.blockSignals(True)
-        expanded = set()
-        for i in range(self.nav.topLevelItemCount()):
-            it = self.nav.topLevelItem(i)
-            if it.isExpanded():
-                expanded.add(tuple(it.data(0, NAV_ROLE)))
-        self.nav.clear()
-        inboxes = store.inbox_ids()
-        unread = store.unread_count(inboxes)
-        top = QTreeWidgetItem([f"All inboxes{f', {unread} unread' if unread else ''}"])
-        top.setData(0, NAV_ROLE, ("all_inboxes", 0))
-        self.nav.addTopLevelItem(top)
+    def _nav_spec(self):
+        """The folder list as data: [(key, parent key, label, action)]. key is unique per row."""
+        unread = {r["folder_id"]: r["n"] for r in store.q(
+            "SELECT folder_id, COUNT(*) AS n FROM messages WHERE seen=0 GROUP BY folder_id")}
+        totals = {r["folder_id"]: r["n"] for r in store.q(
+            "SELECT folder_id, COUNT(*) AS n FROM messages GROUP BY folder_id")}
+        inbox_unread = sum(unread.get(i, 0) for i in store.inbox_ids())
         flagged_n = store.q1("SELECT COUNT(*) AS n FROM messages WHERE flagged=1")["n"]
-        fl = QTreeWidgetItem([f"Flagged{f', {flagged_n}' if flagged_n else ''}"])
-        fl.setData(0, NAV_ROLE, ("flagged", 0))
-        self.nav.addTopLevelItem(fl)
-        target = None
+        spec = [(("all_inboxes", 0), None, f"All inboxes{f', {inbox_unread} unread' if inbox_unread else ''}",
+                 ("all_inboxes", 0)),
+                (("flagged", 0), None, f"Flagged{f', {flagged_n}' if flagged_n else ''}", ("flagged", 0))]
         for acct in store.accounts():
             folders = store.folders(acct["id"])
             inbox = next((f for f in folders if f["role"] == "inbox"), None)
-            n = store.unread_count([inbox["id"]]) if inbox else 0
+            n = unread.get(inbox["id"], 0) if inbox else 0
             label = acct["name"] + (f", {n} unread" if n else "")
             if acct["status"]:
                 label += f", {acct['status']}"
-            a_item = QTreeWidgetItem([label])
-            a_item.setData(0, NAV_ROLE, ("account", acct["id"]))
-            self.nav.addTopLevelItem(a_item)
-            by_path = {}
-            ordered = sorted(folders, key=lambda f: (ROLE_ORDER.get(f["role"], 7), f["path"].lower()))
-            for f in ordered:
-                count = store.unread_count([f["id"]]) if f["role"] not in ("sent", "trash", "junk", "all") else 0
-                draft_n = store.q1("SELECT COUNT(*) AS n FROM messages WHERE folder_id=?", (f["id"],))["n"] \
-                    if f["role"] == "drafts" else 0
+            akey = ("account", acct["id"])
+            spec.append((akey, None, label, akey))
+            path_keys = {}
+            for f in sorted(folders, key=lambda f: (ROLE_ORDER.get(f["role"], 7), f["path"].lower())):
+                count = unread.get(f["id"], 0) if f["role"] not in ("sent", "trash", "junk", "all") else 0
                 name = ROLE_LABEL.get(f["role"], f["name"]) if f["role"] != "other" else f["name"]
                 if count:
                     name += f", {count} unread"
-                elif draft_n:
-                    name += f", {draft_n}"
-                item = QTreeWidgetItem([name])
-                item.setData(0, NAV_ROLE, ("folder", f["id"]))
-                if not f["selectable"]:
-                    item.setData(0, NAV_ROLE, ("account", acct["id"]))
-                parent = by_path.get(f["parent_path"]) if f["role"] == "other" else None
-                (parent or a_item).addChild(item)
-                by_path[f["path"]] = item
-                if ("folder", f["id"]) == tuple(current):
-                    target = item
-            a_item.setExpanded(("account", acct["id"]) in expanded or len(store.accounts()) <= 3)
-            if ("account", acct["id"]) == tuple(current):
-                target = a_item
-        if tuple(current) == ("flagged", 0):
-            target = fl
-        self.nav.setCurrentItem(target or top)
+                elif f["role"] == "drafts" and totals.get(f["id"]):
+                    name += f", {totals[f['id']]}"
+                fkey = ("folder", f["id"])
+                parent = path_keys.get(f["parent_path"]) if f["role"] == "other" else None
+                action = fkey if f["selectable"] else akey
+                spec.append((fkey, parent or akey, name, action))
+                path_keys[f["path"]] = fkey
+        return spec
+
+    def refresh_nav(self):
+        """Updates the folder list. Only the wording of rows whose counts changed is touched, so the
+        screen reader isn't flooded with changes; the tree is rebuilt only when folders come or go."""
+        spec = self._nav_spec()
+        structure = [(k, p) for k, p, _, _ in spec]
+        items = getattr(self, "_nav_items", {})
+        if structure == getattr(self, "_nav_structure", None) and items:
+            for key, _, label, _ in spec:
+                item = items.get(key)
+                if item is not None and item.text(0) != label:
+                    item.setText(0, label)
+            return
+        current = tuple(self.view)
+        self.nav.blockSignals(True)
+        expanded = {k for k, it in items.items() if it.isExpanded()}
+        first_build = not items
+        self.nav.clear()
+        items = {}
+        target = None
+        for key, parent, label, action in spec:
+            item = QTreeWidgetItem([label])
+            item.setData(0, NAV_ROLE, action)
+            if parent is None:
+                self.nav.addTopLevelItem(item)
+            else:
+                items[parent].addChild(item)
+            items[key] = item
+            if key == current:
+                target = item
+        n_accounts = sum(1 for k in items if k[0] == "account")
+        for key, item in items.items():
+            if key[0] == "account":
+                item.setExpanded(key in expanded or (first_build and n_accounts <= 3))
+            elif key in expanded:
+                item.setExpanded(True)
+        self._nav_items = items
+        self._nav_structure = structure
+        self.nav.setCurrentItem(target or items[("all_inboxes", 0)])
         self.nav.blockSignals(False)
 
     def _nav_changed(self, item, _previous):
@@ -657,12 +689,11 @@ class MainWindow(QMainWindow):
         folder = store.folder(row["folder_id"])
         if folder and folder["role"] == "drafts":
             self.edit_draft(message_id)
-        elif self.reader.isVisible():
-            self.reader.browser.setFocus()
-        else:
-            self.open_window(message_id)
-            if not row["seen"] and store.setting("mark_read") != "never":
-                self.engine.set_seen([message_id], True)
+            return
+        # Enter opens the message in its own window, like Outlook and the classic Windows Mail.
+        self.open_window(message_id)
+        if not row["seen"] and store.setting("mark_read") != "never":
+            self.engine.set_seen([message_id], True)
 
     def open_window(self, message_id):
         if message_id:

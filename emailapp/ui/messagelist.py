@@ -8,7 +8,7 @@ be expanded with the Right arrow, like a tree.
 import time
 
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QFont, QStandardItem, QStandardItemModel
+from PyQt6.QtGui import QFont, QKeySequence, QShortcut, QStandardItem, QStandardItemModel
 from PyQt6.QtWidgets import QAbstractItemView, QTreeView
 
 from .. import store
@@ -87,11 +87,29 @@ class MessageList(QTreeView):
         self.doubleClicked.connect(lambda idx: self.activated_message.emit(idx.data(ID_ROLE) or 0))
         self._signature = None
         self._account_names = {}
+        self._deferred = {}
         self.empty_text = "There's nothing here."
+        # Enter and the keypad Enter open the message, whatever else is listening for the key.
+        for key in ("Return", "Enter"):
+            sc = QShortcut(QKeySequence(key), self)
+            sc.setContext(Qt.ShortcutContext.WidgetShortcut)
+            sc.activated.connect(self._enter)
+
+    def _enter(self):
+        mid = self.current_id()
+        if mid:
+            self.activated_message.emit(mid)
 
     # ------------------------------------------------------------- data
 
     def _current_changed(self, current, previous):
+        # A row whose wording changed while it had the focus (for example "Unread" dropped) is
+        # updated now that the focus has left it, so the screen reader doesn't re-read it mid-way.
+        if previous.isValid():
+            pending = self._deferred.pop(previous.data(ID_ROLE), None)
+            item = self.model_.itemFromIndex(previous)
+            if pending and item is not None:
+                self._apply_text(item, *pending)
         self.current_message_changed.emit((current.data(ID_ROLE) or 0) if current.isValid() else 0)
 
     def current_id(self):
@@ -146,6 +164,7 @@ class MessageList(QTreeView):
         expanded = {self.model_.item(i).data(THREAD_ROLE) for i in range(self.model_.rowCount())
                     if self.isExpanded(self.model_.index(i, 0))}
         had_focus = self.hasFocus()
+        self._deferred.clear()
         self.model_.clear()
         bold = QFont()
         bold.setBold(True)
@@ -204,6 +223,13 @@ class MessageList(QTreeView):
                     self._set_text(child, text, bold if not r["seen"] else normal)
 
     def _set_text(self, item, text, font):
+        if item.index() == self.currentIndex() and self.hasFocus():
+            if item.text() != text or item.font().bold() != font.bold():
+                self._deferred[item.data(ID_ROLE)] = (text, font)
+            return
+        self._apply_text(item, text, font)
+
+    def _apply_text(self, item, text, font):
         if item.text() != text:
             item.setText(text)
             item.setData(text, Qt.ItemDataRole.AccessibleTextRole)
@@ -221,9 +247,7 @@ class MessageList(QTreeView):
             self.setCurrentIndex(target)
 
     def keyPressEvent(self, event):
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and event.modifiers() == Qt.KeyboardModifier.NoModifier:
-            mid = self.current_id()
-            if mid:
-                self.activated_message.emit(mid)
-                return
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self._enter()
+            return
         super().keyPressEvent(event)

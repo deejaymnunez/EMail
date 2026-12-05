@@ -116,6 +116,11 @@ class MainWindow(QMainWindow):
         self._reload_timer.setInterval(250)
         self._reload_timer.timeout.connect(self.reload_list)
         self._windows = []
+        self._pending_pane = 0
+        self._pane_timer = QTimer(self)
+        self._pane_timer.setSingleShot(True)
+        self._pane_timer.setInterval(400)
+        self._pane_timer.timeout.connect(self._show_in_pane)
 
         self._build_panes()
         self._build_actions()
@@ -195,6 +200,7 @@ class MainWindow(QMainWindow):
         self.list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.list.customContextMenuRequested.connect(lambda pos: self.message_menu.exec(self.list.viewport().mapToGlobal(pos)))
         self.reader = Reader()
+        self.reader.plain_only = store.setting("plain_text", "1") == "1"
         self.mail_split = QSplitter(Qt.Orientation.Horizontal)
         self.mail_split.addWidget(self.list)
         self.mail_split.addWidget(self.reader)
@@ -270,6 +276,7 @@ class MainWindow(QMainWindow):
         self.a_conversations = A("Group by &conversation", self._toggle_conversations, checkable=True)
         self.a_focused_inbox = A("&Focused inbox", self._toggle_focused, checkable=True)
         self.a_plain = A("Show messages as &plain text", self._toggle_plain, checkable=True)
+        self.a_plain.setChecked(store.setting("plain_text", "1") == "1")
         self.list_only = [self.a_delete, self.a_archive, self.a_flag]
         self.apply_shortcuts()
 
@@ -654,21 +661,31 @@ class MainWindow(QMainWindow):
                                   lambda n: self.engine.status.emit(f"The server found {n} messages."))
 
     def _message_selected(self, message_id):
+        """Arrowing through the list: the reading pane follows only once you stop on a message, so
+        moving quickly doesn't make EMail (and the screen reader) redo work for every message passed."""
         self._mark_timer.stop()
+        self._pane_timer.stop()
         if not message_id:
+            return
+        self._pending_pane = message_id
+        self._pane_timer.start()
+
+    def _show_in_pane(self):
+        message_id = self._pending_pane
+        if not message_id or message_id != self.list.current_id():
             return
         row = store.message(message_id)
         if row is None:
             return
         if self.reader.isVisible():
-            if row["body_loaded"]:
+            if row["body_loaded"] or store.account(row["account_id"])["provider"] == "local":
                 self.reader.show_message(row)
             else:
                 self.reader.show_loading(row)
                 self.engine.load_body(message_id)
         mode = store.setting("mark_read")
-        if not row["seen"] and mode != "never" and self.reader.isVisible():
-            self._mark_timer.start(0 if mode == "immediately" else 5000)
+        if not row["seen"] and mode in ("immediately", "after_5_seconds") and self.reader.isVisible():
+            self._mark_timer.start(1000 if mode == "immediately" else 5000)
 
     def _mark_current_read(self):
         mid = self.list.current_id()
@@ -683,6 +700,7 @@ class MainWindow(QMainWindow):
                 self.reader.show_message(row)
 
     def _message_activated(self, message_id):
+        log.info("Enter on message %s", message_id)
         row = store.message(message_id)
         if row is None:
             return
@@ -696,8 +714,19 @@ class MainWindow(QMainWindow):
             self.engine.set_seen([message_id], True)
 
     def open_window(self, message_id):
-        if message_id:
-            MessageWindow(self, message_id).show()
+        if not message_id:
+            return
+        log.info("opening message %s in its own window", message_id)
+        try:
+            win = MessageWindow(self, message_id)
+        except Exception:
+            log.exception("couldn't open message %s", message_id)
+            self._error("That message couldn't be opened. The details were saved in EMail's log.")
+            return
+        win.show()
+        win.raise_()
+        win.activateWindow()
+        win.reader.browser.setFocus()
 
     # ------------------------------------------------------------- actions
 
@@ -831,8 +860,10 @@ class MainWindow(QMainWindow):
         self.reload_list()
 
     def _toggle_plain(self):
+        store.set_setting("plain_text", self.a_plain.isChecked())
         self.reader.plain_only = self.a_plain.isChecked()
-        self._message_selected(self.list.current_id())
+        self._pending_pane = self.list.current_id()
+        self._show_in_pane()
 
     def mark_folder_read(self):
         if self.view[0] == "all_inboxes":

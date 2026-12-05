@@ -168,7 +168,8 @@ DEFAULT_SETTINGS = {
     "conversation_view": "0",
     "focused_inbox": "0",
     "reading_pane": "right",              # right, bottom, off
-    "mark_read": "immediately",           # immediately, after_5_seconds, never
+    "plain_text": "1",                    # show messages as plain text (lighter for screen readers)
+    "mark_read": "on_open",               # on_open, immediately, after_5_seconds, never
     "sync_minutes": "2",
     "notify_new_mail": "1",
     "announce_new_mail": "1",
@@ -211,6 +212,13 @@ def connect():
             conn.executescript(SCHEMA)
             for key, value in DEFAULT_SETTINGS.items():
                 conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", (key, value))
+            # Settings that changed their default in a later build are moved to the new default once.
+            version = conn.execute("SELECT value FROM settings WHERE key='settings_version'").fetchone()
+            if version is None or int(version["value"] or 0) < 5:
+                for key in ("mark_read", "plain_text"):
+                    conn.execute("UPDATE settings SET value=? WHERE key=?", (DEFAULT_SETTINGS[key], key))
+                conn.execute("INSERT INTO settings(key, value) VALUES ('settings_version', '5') "
+                             "ON CONFLICT(key) DO UPDATE SET value='5'")
             if not conn.execute("SELECT 1 FROM categories LIMIT 1").fetchone():
                 for i, (name, color) in enumerate(DEFAULT_CATEGORIES):
                     conn.execute("INSERT INTO categories(name, color, sort) VALUES (?, ?, ?)", (name, color, i))

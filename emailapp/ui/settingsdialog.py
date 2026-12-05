@@ -47,7 +47,8 @@ class SettingsDialog(QDialog):
         self.reading = _combo("Reading pane", [("On the right", "right"), ("Below the message list", "bottom"),
                                                ("Off (Enter opens messages in their own window)", "off")], "reading_pane")
         g.addRow("&Reading pane:", self.reading)
-        self.mark = _combo("Mark messages as read", [("When I select them", "immediately"),
+        self.mark = _combo("Mark messages as read", [("When I open them with Enter (default)", "on_open"),
+                                                     ("When I select them (after 1 second)", "immediately"),
                                                      ("After I've been on them for 5 seconds", "after_5_seconds"),
                                                      ("Never; I'll mark them myself", "never")], "mark_read")
         g.addRow("&Mark as read:", self.mark)

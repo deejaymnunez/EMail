@@ -104,7 +104,15 @@ def main():
     handler = logging.handlers.RotatingFileHandler(log_path(), maxBytes=1_000_000, backupCount=2, encoding="utf-8")
     logging.basicConfig(level=logging.INFO, handlers=[handler],
                         format="%(asctime)s %(levelname)s %(threadName)s %(message)s")
-    logging.getLogger("EMail").info("%s %s starting", APP_NAME, FULL_VERSION)
+    log = logging.getLogger("EMail")
+    log.info("%s %s starting", APP_NAME, FULL_VERSION)
+
+    def log_unhandled(exc_type, exc, tb):
+        log.error("unhandled error", exc_info=(exc_type, exc, tb))
+    sys.excepthook = log_unhandled
+    import threading
+    threading.excepthook = lambda args: log.error("unhandled error in %s", args.thread.name if args.thread else "?",
+                                                  exc_info=(args.exc_type, args.exc_value, args.exc_traceback))
     if sys.platform == "win32":
         try:
             import ctypes

@@ -45,23 +45,31 @@ class MessageWindow(QMainWindow):
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         row = store.message(message_id)
         self.setWindowTitle(f"{row['subject'] or '(no subject)'} - {APP_NAME}")
-        self.reader = Reader(self)
-        self.setCentralWidget(self.reader)
-        bar = QToolBar("Message")
-        bar.setAccessibleName("Message commands")
-        self.addToolBar(bar)
+        central = QWidget(self)
+        layout = QVBoxLayout(central)
+        self.reader = Reader(central)
+        layout.addWidget(self.reader, 1)
+        # Buttons Tab reaches after the message and its attachments.
+        buttons = QHBoxLayout()
         scheme = store.setting("shortcut_scheme")
-        for label, name, fn in (("Reply", "reply", lambda: main.reply(message_id)),
-                                ("Reply all", "reply_all", lambda: main.reply(message_id, everyone=True)),
-                                ("Forward", "forward", lambda: main.forward(message_id)),
-                                ("Delete", None, self._delete), ("Print", "print", self.reader.print_message),
-                                ("Close", None, self.close)):
-            act = QAction(label, self)
+        for label, name, fn in (("&Reply", "reply", lambda: main.reply(message_id)),
+                                ("Reply &all", "reply_all", lambda: main.reply(message_id, everyone=True)),
+                                ("&Forward", "forward", lambda: main.forward(message_id)),
+                                ("&Delete", None, self._delete),
+                                ("&Links in this message", None, self.reader.show_links),
+                                ("&Print", "print", self.reader.print_message),
+                                ("&Close", None, self.close)):
+            button = QPushButton(label)
+            button.clicked.connect(fn)
+            buttons.addWidget(button)
             if name:
+                act = QAction(self)
                 act.setShortcuts([QKeySequence(k) for k in shortcuts.keys(scheme, name)])
-            act.triggered.connect(fn)
-            bar.addAction(act)
-            self.addAction(act)
+                act.triggered.connect(fn)
+                self.addAction(act)
+        buttons.addStretch(1)
+        layout.addLayout(buttons)
+        self.setCentralWidget(central)
         esc = QAction(self)
         esc.setShortcut(QKeySequence("Escape"))
         esc.triggered.connect(self.close)

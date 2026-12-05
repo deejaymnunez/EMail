@@ -74,7 +74,8 @@ def self_test():
     import os
     import tempfile
     os.environ["EMAIL_DATA_DIR"] = tempfile.mkdtemp(prefix="EMail-selftest-")
-    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    if sys.platform != "win32":
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"   # Edge's viewer needs a real window on Windows
     import accessible_output2  # noqa: F401
     import google_auth_oauthlib.flow  # noqa: F401
     import icalendar  # noqa: F401
@@ -91,6 +92,7 @@ def self_test():
     MainWindow._startup = lambda self: None
     app = QApplication(sys.argv)
     window = MainWindow()
+    window.move(-3000, -3000)
     window.show()
     window.go(1)
     window.go(2)
@@ -111,6 +113,13 @@ def self_test():
         QTimer.singleShot(500, app.quit)
     app.exec()
     if not rendered.get("ok"):
+        # Leave the program's log where the build can show it.
+        try:
+            import shutil
+            from emailapp.paths import data_dir
+            shutil.copy(os.path.join(data_dir(), "EMail.log"), "selftest.log")
+        except Exception:
+            pass
         raise SystemExit(4)
     window.engine.shutdown()
     with open(os.path.join(os.environ["EMAIL_DATA_DIR"], "selftest.ok"), "w") as f:

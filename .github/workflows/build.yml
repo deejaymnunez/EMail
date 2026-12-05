@@ -87,7 +87,7 @@ jobs:
         shell: pwsh
         run: |
           $p = Start-Process -FilePath dist\EMail\EMail.exe -ArgumentList "--self-test" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "EMail.exe --self-test failed with exit code $($p.ExitCode)" }
+          if ($p.ExitCode -ne 0) { if (Test-Path selftest.log) { Get-Content selftest.log }; throw "EMail.exe --self-test failed with exit code $($p.ExitCode)" }
           Write-Host "The packaged program started and closed cleanly."
 
       - name: Upload the program

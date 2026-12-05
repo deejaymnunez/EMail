@@ -58,6 +58,16 @@ def write_icon_file(path):
     del app
 
 
+def init_com():
+    """Edge's viewer needs the window thread to be a single-threaded COM apartment."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.ole32.CoInitializeEx(None, 0x2)
+        except Exception:
+            pass
+
+
 def self_test():
     """Used by the build: loads every part of the program and opens the window off-screen, then
     exits with 0 if all went well. Catches pieces missing from the packaged .exe."""
@@ -75,7 +85,6 @@ def self_test():
     if sys.platform == "win32" and not pstimport.available():
         raise SystemExit(3)
     speech.speak("")
-    from PyQt6 import QtWebEngineWidgets  # noqa: F401
     from PyQt6.QtCore import QTimer
     from PyQt6.QtWidgets import QApplication
     from emailapp.ui.mainwindow import MainWindow
@@ -86,14 +95,17 @@ def self_test():
     window.go(1)
     window.go(2)
     window.go(0)
-    # The message view must load and render a page in the packaged program.
+    # On Windows, Edge's message viewer must start and show a page in the packaged program.
     rendered = {}
     view = window.reader.browser
-    if hasattr(view, "show_document"):
-        view.loadFinished.connect(lambda ok: rendered.setdefault("ok", ok))
+    if sys.platform == "win32":
+        from emailapp.ui import edgeview
+        if not edgeview.available():
+            raise SystemExit(5)
+        view.load_finished.connect(lambda ok: rendered.setdefault("ok", ok))
+        view.load_finished.connect(lambda ok: QTimer.singleShot(300, app.quit))
         view.show_document("Self test", "</head><body><h1>Self test</h1><p>EMail works.</p></body></html>")
-        QTimer.singleShot(20000, app.quit)
-        view.loadFinished.connect(lambda ok: QTimer.singleShot(200, app.quit))
+        QTimer.singleShot(60000, app.quit)
     else:
         rendered["ok"] = True
         QTimer.singleShot(500, app.quit)
@@ -107,6 +119,7 @@ def self_test():
 
 
 def main():
+    init_com()
     if "--self-test" in sys.argv:
         self_test()
         return
@@ -132,7 +145,6 @@ def main():
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("EMail.Mail")
         except Exception:
             pass
-    from PyQt6 import QtWebEngineWidgets  # noqa: F401  (must be loaded before the application starts)
     from PyQt6.QtWidgets import QApplication
     from emailapp.ui.mainwindow import MainWindow
 

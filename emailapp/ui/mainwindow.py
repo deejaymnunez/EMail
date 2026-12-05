@@ -75,6 +75,13 @@ class MessageWindow(QMainWindow):
         esc.setShortcut(QKeySequence("Escape"))
         esc.triggered.connect(self.close)
         self.addAction(esc)
+        # The same keys while the focus is inside the message (Edge's viewer).
+        self.reader.on_key = {
+            "escape": self.close, "ctrl+r": lambda: main.reply(message_id),
+            "ctrl+shift+r": lambda: main.reply(message_id, everyone=True),
+            "ctrl+f": lambda: main.forward(message_id), "delete": self._delete, "ctrl+d": self._delete,
+            "ctrl+p": self.reader.print_message,
+        }
         self.resize(820, 700)
         sender = row["sender_name"] or row["sender_email"] or "unknown sender"
         self.reader.browser.setAccessibleName(f"Message from {sender}")
@@ -210,6 +217,14 @@ class MainWindow(QMainWindow):
         self.list.customContextMenuRequested.connect(lambda pos: self.message_menu.exec(self.list.viewport().mapToGlobal(pos)))
         self.reader = Reader()
         self.reader.plain_only = store.setting_bool("plain_text")
+        self.reader.on_key = {
+            "escape": lambda: self.list.setFocus(), "f6": lambda: self.cycle_pane(1),
+            "shift+f6": lambda: self.cycle_pane(-1),
+            "ctrl+r": lambda: self.reply(self.list.current_id()),
+            "ctrl+shift+r": lambda: self.reply(self.list.current_id(), everyone=True),
+            "ctrl+f": lambda: self.forward(self.list.current_id()),
+            "ctrl+n": lambda: self.compose(), "f5": self.sync_all_loud, "f9": self.sync_all_loud,
+        }
         self.mail_split = QSplitter(Qt.Orientation.Horizontal)
         self.mail_split.addWidget(self.list)
         self.mail_split.addWidget(self.reader)

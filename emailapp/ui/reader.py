@@ -194,16 +194,19 @@ class Reader(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        from .webview import MessageView
+        from . import edgeview
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        self.simple = store.setting_bool("simple_view")
+        self.on_key = {}   # key name -> function, for keys pressed inside Edge's viewer
+        self.simple = store.setting_bool("simple_view") or not edgeview.available()
         if self.simple:
             self.browser = MessageBrowser(self)
         else:
-            self.browser = MessageView(self)
+            self.browser = edgeview.EdgeView(self)
             self.browser.show_pictures_requested.connect(self.show_pictures)
             self.browser.trust_requested.connect(self.trust_sender)
+            self.browser.key_command.connect(self._key)
+            self.browser.leave_focus.connect(self._leave)
         layout.addWidget(self.browser, 1)
         self.att_row = QWidget()
         row = QHBoxLayout(self.att_row)
@@ -233,6 +236,25 @@ class Reader(QWidget):
             sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             sc.activated.connect(fn)
 
+    def _key(self, name):
+        handlers = dict(self.on_key)
+        handlers.setdefault("ctrl+shift+l", self.show_links)
+        handlers.setdefault("ctrl+shift+p", self.show_pictures)
+        fn = handlers.get(name)
+        if fn:
+            fn()
+
+    def _leave(self, forward):
+        """Tab past the end of the message (or Shift+Tab past the start) moves on, like any other control."""
+        w = self.browser
+        for _ in range(200):
+            w = w.nextInFocusChain() if forward else w.previousInFocusChain()
+            if w is self.browser:
+                return
+            if w.isVisible() and w.isEnabled() and w.focusPolicy() & Qt.FocusPolicy.TabFocus and w.window() is self.window():
+                w.setFocus(Qt.FocusReason.TabFocusReason if forward else Qt.FocusReason.BacktabFocusReason)
+                return
+
     def focus_message(self):
         if self.simple:
             self.browser.setFocus()
@@ -259,7 +281,7 @@ class Reader(QWidget):
         row = store.message(self.message_id) if self.message_id else None
         if not row:
             return
-        from .webview import trust
+        from .messagehtml import trust
         trust(row["sender_email"])
         self.show_message(row)
         speech.speak(f"Pictures from {row['sender_name'] or row['sender_email']} will always be downloaded")
@@ -320,7 +342,7 @@ class Reader(QWidget):
                 body = "<p>" + _text_to_linked_html(self.parsed["body_text"]) + "</p>"
             self.browser.setHtml(head_html + body)
         else:
-            from .webview import build_message_html, trusted
+            from .messagehtml import build_message_html, trusted
             allowed = row["id"] in self.pictures_for or trusted(row["sender_email"])
             page = build_message_html(row, self.parsed, visible, self.plain_only, allowed)
             self.browser.show_document(row["subject"] or "(no subject)", page, allow_remote=allowed)

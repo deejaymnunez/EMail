@@ -1,31 +1,16 @@
-"""Messages shown as a web document, like the classic Outlook reading pane.
-
-Screen readers read it in browse mode: arrows read line by line, links say "link", Enter opens
-them, H moves by heading, and the elements list works. Like classic Outlook:
-- pictures from the internet are not downloaded until you ask, or the sender is trusted;
-- scripts in messages never run;
-- links open in your normal web browser;
-- attachments are never opened by themselves.
-"""
+"""Turning a message into the page the message viewer shows, the way classic Outlook does:
+subject heading, sender details, a notice when pictures from the internet were stopped, then the
+message. Also takes out anything active (scripts and the like) and finds the links."""
 
 import base64
 import html as html_lib
-import os
 import re
-import tempfile
 import time
 from html.parser import HTMLParser
-
-from PyQt6.QtCore import QUrl, pyqtSignal
-from PyQt6.QtGui import QDesktopServices
-from PyQt6.QtWebEngineCore import (QWebEnginePage, QWebEngineProfile, QWebEngineSettings,
-                                   QWebEngineUrlRequestInfo, QWebEngineUrlRequestInterceptor)
-from PyQt6.QtWebEngineWidgets import QWebEngineView
 
 from .. import store
 
 ACTION_SCHEME = "email-action"
-_render_dir = tempfile.mkdtemp(prefix="EMail-view-")
 
 CSS = """
 body { font-family: "Segoe UI", Arial, sans-serif; font-size: 11pt; margin: 12px; color: #1b1b1b; background: #fff; }
@@ -128,121 +113,6 @@ def links_in_html(markup):
     except Exception:
         pass
     return parser.links
-
-
-class _Interceptor(QWebEngineUrlRequestInterceptor):
-    """Blocks everything from the internet unless pictures were allowed for the message showing."""
-
-    def __init__(self):
-        super().__init__()
-        self.allow_remote = False
-        self.blocked = []
-
-    def interceptRequest(self, info):
-        scheme = info.requestUrl().scheme()
-        if scheme in ("file", "data", "about", "qrc", ACTION_SCHEME):
-            return
-        R = QWebEngineUrlRequestInfo.ResourceType
-        if scheme in ("http", "https") and self.allow_remote and \
-                info.resourceType() in (R.ResourceTypeImage, R.ResourceTypeStylesheet, R.ResourceTypeFontResource):
-            return
-        self.blocked.append(info.requestUrl().toString())
-        info.block(True)
-
-
-_profile = None
-_interceptors = []
-
-
-def _shared_profile():
-    global _profile
-    if _profile is None:
-        from PyQt6.QtWidgets import QApplication
-        # No name: nothing is kept on disk (no cookies, no cache). Owned by the application so it
-        # outlives every message view.
-        _profile = QWebEngineProfile(QApplication.instance())
-        s = _profile.settings()
-        s.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, False)
-        s.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
-        s.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, False)
-        s.setAttribute(QWebEngineSettings.WebAttribute.AutoLoadImages, True)
-        s.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, False)
-        s.setAttribute(QWebEngineSettings.WebAttribute.SpatialNavigationEnabled, False)
-        s.setAttribute(QWebEngineSettings.WebAttribute.FocusOnNavigationEnabled, False)
-    return _profile
-
-
-class _Page(QWebEnginePage):
-    action = pyqtSignal(str)
-
-    def acceptNavigationRequest(self, url, nav_type, is_main_frame):
-        scheme = url.scheme()
-        if scheme == ACTION_SCHEME:
-            self.action.emit(url.path() or url.host())
-            return False
-        if nav_type == QWebEnginePage.NavigationType.NavigationTypeLinkClicked:
-            if scheme in ("http", "https", "mailto", "ftp"):
-                QDesktopServices.openUrl(url)
-            return False
-        if nav_type == QWebEnginePage.NavigationType.NavigationTypeFormSubmitted:
-            return False
-        return scheme in ("file", "data", "about")
-
-    def createWindow(self, _type):
-        return None
-
-
-class MessageView(QWebEngineView):
-    """The message as a document. show_pictures_requested / trust_requested come from the notice links."""
-    show_pictures_requested = pyqtSignal()
-    trust_requested = pyqtSignal()
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.interceptor = _Interceptor()
-        _interceptors.append(self.interceptor)
-        page = _Page(_shared_profile(), self)
-        page.setUrlRequestInterceptor(self.interceptor)
-        page.action.connect(self._action)
-        self.setPage(page)
-        from PyQt6.QtWidgets import QApplication
-        QApplication.instance().aboutToQuit.connect(self._release)
-        self.setAccessibleName("Message")
-        self.links = []
-        self._file = os.path.join(_render_dir, f"view{id(self)}.html")
-
-    def _release(self):
-        # Pages must go before the profile they belong to when EMail closes.
-        try:
-            page = self.page()
-            self.setPage(QWebEnginePage(self))
-            page.deleteLater()
-            page.setParent(None)
-            del page
-        except RuntimeError:
-            pass
-
-    def _action(self, name):
-        if name == "show-pictures":
-            self.show_pictures_requested.emit()
-        elif name == "trust-sender":
-            self.trust_requested.emit()
-
-    def show_document(self, title, body_html, allow_remote=False):
-        self.interceptor.allow_remote = allow_remote
-        self.links = links_in_html(body_html)
-        doc = (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>{html_lib.escape(title)}</title>'
-               f"<style>{CSS}</style>{body_html}")
-        with open(self._file, "w", encoding="utf-8") as f:
-            f.write(doc)
-        self.load(QUrl.fromLocalFile(self._file))
-
-    def show_text(self, text):
-        self.show_document("EMail", "</head><body><p>" + html_lib.escape(text).replace("\n", "<br>") + "</p></body></html>")
-
-    def focus_document(self):
-        target = self.focusProxy() or self
-        target.setFocus()
 
 
 def build_message_html(row, parsed, attachments, plain, pictures_allowed):

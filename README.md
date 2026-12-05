@@ -3,7 +3,7 @@
 What Was Win Mail: a mail, calendar and people app for Windows 10 and 11, laid out like the
 classic Windows Mail app and built to work well with NVDA, JAWS and other screen readers.
 
-**Version 26.0, build 2.**
+**Version 26.0, build 3.**
 
 Website and privacy policy: https://deejaymnunez.github.io/EMail/
 

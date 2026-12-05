@@ -1,7 +1,10 @@
 """The background worker: syncing, sending and every server change happen here, one queue
 per account, so the window never freezes. Results come back to the window as Qt signals."""
 
+import imaplib
 import logging
+import socket
+import ssl
 import threading
 import time
 import traceback
@@ -13,6 +16,10 @@ from . import imapsync, oauth, rules, store
 from .imapsync import MailError
 
 log = logging.getLogger("EMail")
+
+
+# Errors that mean the server or network dropped the connection, not that something is wrong.
+DROPPED = (imaplib.IMAP4.abort, ConnectionError, socket.timeout, ssl.SSLError, EOFError)
 
 
 class Engine(QObject):
@@ -33,6 +40,7 @@ class Engine(QObject):
         self._clients = {}
         self._lock = threading.Lock()
         self._busy = set()
+        self.closing = False
 
     # ------------------------------------------------------------ plumbing
 
@@ -49,8 +57,18 @@ class Engine(QObject):
 
     def submit(self, account_id, fn, *args, quiet=False):
         def job():
+            if self.closing:
+                return None
             try:
                 return fn(*args)
+            except Exception:
+                if self.closing:
+                    # EMail is closing: whatever this was doing was cut off on purpose.
+                    return None
+                raise
+        def guarded():
+            try:
+                return job()
             except oauth.SignInNeeded as exc:
                 log.warning("sign-in needed: %s", exc)
                 self.sign_in_needed.emit(account_id)
@@ -66,9 +84,19 @@ class Engine(QObject):
                 self.client(account_id).close()
                 if not quiet:
                     self.error.emit(f"Something went wrong: {exc}")
-        return self._pool(account_id).submit(job)
+            except RuntimeError:
+                if not self.closing:
+                    raise
+        if self.closing:
+            from concurrent.futures import Future
+            done = Future()
+            done.set_result(None)
+            return done
+        return self._pool(account_id).submit(guarded)
 
     def shutdown(self):
+        """Stops the background work cleanly when EMail closes."""
+        self.closing = True
         for pool in self._pools.values():
             pool.shutdown(wait=False, cancel_futures=True)
         for client in self._clients.values():
@@ -108,7 +136,16 @@ class Engine(QObject):
             folders.sort(key=lambda f: 0 if f["role"] == "inbox" else 1)
             new_inbox = []
             for f in folders:
-                new_ids = client.sync_folder(f)
+                if self.closing:
+                    return
+                try:
+                    new_ids = client.sync_folder(f)
+                except DROPPED as exc:
+                    # The server dropped the connection part-way through: reconnect and try this folder again.
+                    log.info("connection to %s dropped (%s); reconnecting", acct["name"], exc)
+                    client.close()
+                    client.connect()
+                    new_ids = client.sync_folder(f)
                 if f["role"] == "inbox" and new_ids and not first:
                     new_inbox.extend(new_ids)
                 if f["role"] == "inbox":
@@ -410,12 +447,16 @@ class Engine(QObject):
             if acct is None or acct["provider"] == "local":
                 return
             for name, module in (("calendar", calendars), ("contacts", contacts)):
+                if self.closing:
+                    return
                 try:
                     module.sync(acct)
                     self.extra_synced.emit(name)
                 except oauth.SignInNeeded:
                     raise
                 except Exception as exc:
+                    if self.closing:
+                        return
                     log.warning("%s sync for %s: %s", name, acct["email"], traceback.format_exc())
                     if not quiet:
                         self.error.emit(f"{acct['name']}: couldn't sync {name}. {exc}")
